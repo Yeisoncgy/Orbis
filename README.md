@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/orbis-banner.png" alt="Orbis. La memoria de tus agentes, a la vista: local, de solo lectura y sin red." width="100%">
+  <img src="docs/orbis-banner.png" alt="Orbis. La memoria de tus agentes, a la vista: local y sin red." width="100%">
 </p>
 
 <p align="center">
@@ -10,9 +10,9 @@
 <p align="center">
   <img alt="Node 24 o superior" src="https://img.shields.io/badge/Node-24%2B-7CFFE1?style=flat-square&labelColor=020C1B">
   <img alt="Solo 127.0.0.1" src="https://img.shields.io/badge/red-solo%20127.0.0.1-19C3FF?style=flat-square&labelColor=020C1B">
-  <img alt="Solo lectura" src="https://img.shields.io/badge/app-solo%20lectura-19C3FF?style=flat-square&labelColor=020C1B">
-  <img alt="Sin hooks ni MCP" src="https://img.shields.io/badge/agentes-sin%20hooks%20ni%20MCP-7CFFE1?style=flat-square&labelColor=020C1B">
-  <img alt="41 pruebas" src="https://img.shields.io/badge/pruebas-41-7CFFE1?style=flat-square&labelColor=020C1B">
+  <img alt="Escrituras solo desde la app" src="https://img.shields.io/badge/escrituras-solo%20desde%20la%20app-19C3FF?style=flat-square&labelColor=020C1B">
+  <img alt="Hooks y MCP opcionales" src="https://img.shields.io/badge/hooks%20y%20MCP-opcionales-7CFFE1?style=flat-square&labelColor=020C1B">
+  <img alt="51 pruebas" src="https://img.shields.io/badge/pruebas-51-7CFFE1?style=flat-square&labelColor=020C1B">
 </p>
 
 <p align="center">
@@ -39,12 +39,12 @@ equipo. Tiene **dos lectores** y a cada uno le da lo que necesita:
 ```mermaid
 flowchart LR
   A["Agente de Claude Code"] -- "cerebro leer / escribir" --> N[("Notas Markdown<br>Documents/Cerebros")]
-  N -- "solo lectura" --> S["Servidor local<br>127.0.0.1:4810"]
+  N <-- "lee y escribe" --> S["Servidor local<br>127.0.0.1:4810"]
   S -- "tejido y actividad en vivo" --> T["Tú, en el navegador"]
 ```
 
-La app nunca escribe. Cuando decides algo desde ella (consolidar una nota, fusionar dos), copia una orden para que la
-pegues en Claude Code, y es el agente quien la ejecuta.
+Desde la app también escribes tú: notas, capturas, tu diario y las decisiones de revisión, con las mismas reglas que
+los agentes y todo en el historial del cerebro.
 
 ## Lo que ves
 
@@ -93,8 +93,30 @@ vecina, copiar su enlace o copiar la orden para que Claude la lea.
 ### Revisar lo nuevo
 
 Lo que escribe un agente queda marcado como **reciente** hasta que alguien lo revisa. El botón «Revisar lo nuevo»
-(o la tecla `R`) las pone una por una sobre la mesa, junto a la nota que más se le parece, y cada decisión copia
-la orden exacta para Claude Code.
+(o la tecla `R`) las pone una por una sobre la mesa, junto a la nota que más se le parece. Cada decisión se aplica
+al instante: **aprobar** (`A`), **descartar** (`X`), **corregir** (abre el editor) o **fundir en la otra**.
+
+### Escribir, capturar y volver atrás
+
+Orbis es también tu editor de notas:
+
+- **Escribir** (`N`, o `E` sobre una nota): título, descripción, tipo, etiquetas y contenido con vista previa en
+  vivo; `[[` autocompleta enlaces. Aplica las mismas reglas que a los agentes (rechaza secretos, avisa de enlaces
+  rotos y de notas parecidas). `Ctrl S` guarda.
+- **Captura rápida** (`C`): una idea en dos segundos, en el cerebro abierto o en el personal. Queda sin revisar.
+- **Historial** (`H`): cada versión de la nota, quién la cambió (tú, un agente o una importación), qué cambió y
+  volver a cualquiera sin perder las demás.
+
+Todo lo que guardas queda firmado como tuyo y con un commit en el git del cerebro. Las escrituras solo se aceptan
+desde la propia ventana de Orbis en tu equipo (origen `127.0.0.1` y un token que cambia en cada arranque).
+
+### Bitácora, decisiones y tu semana
+
+- **Bitácora** (`B`): un día a la vez, tu diario de ese día junto a lo que hicieron los agentes (qué leyeron,
+  escribieron, buscaron sin encontrar y cuánto costó) y las notas que cambiaron.
+- **Decisiones** (`D`): la línea de tiempo de lo decidido, con lo que reemplazó a qué y lo que choca.
+- **Tu semana** (`S`): qué aprendieron los agentes, qué espera tu revisión, choques, notas por comprobar, lo más
+  leído, lo que se buscó sin encontrar y la revisión diaria.
 
 > Las capturas son de «Tienda Aurora», un cerebro de ejemplo inventado para este README. Los tuyos viven en tu
 > carpeta de documentos, nunca en este repositorio.
@@ -103,7 +125,7 @@ la orden exacta para Claude Code.
 
 | Requisito | Detalle |
 |:---|:---|
-| Sistema | Windows 10 u 11 (el lanzador de doble clic es para Windows). |
+| Sistema | Windows 10 u 11, o Linux con GNOME (ver «En Linux» más abajo). |
 | Node.js | **24 LTS o superior.** |
 | Navegador | Edge o Chrome recientes. |
 | Claude Code | Haberlo usado al menos una vez, para que exista la carpeta `.claude`. |
@@ -138,6 +160,54 @@ npm run instalar
   vaya a otro disco.
 - Para quitarlo: `npm run desinstalar`. Borra el CLI, la skill y el bloque de `CLAUDE.md`, y deja la memoria de Claude
   Code como estaba. No toca tus cerebros ni sus respaldos.
+
+### Hooks: la memoria llega sola
+
+```bash
+npm run build
+npm run instalar -- --hooks --mcp
+```
+
+| Momento | Qué hace |
+|:--|:--|
+| Al abrir una sesión | Si el `CLAUDE.md` del proyecto (o uno de una carpeta superior) dice `Cerebro: <nombre>`, el agente arranca con el índice compacto de ese cerebro (~1.200 tokens en vez de ~3.000). |
+| Con cada mensaje tuyo | Hasta 3 notas del cerebro del proyecto y 2 de tu cerebro personal que tocan el mensaje (este último, en cualquier proyecto). No repite notas en la sesión y no guarda tu mensaje. |
+| Al leer un archivo | Las notas que citan ese archivo, una vez por sesión: el agente ve la decisión antes de romperla. |
+| Al editar un archivo | Las notas que lo citan quedan marcadas para revisar, y el agente sabe que debe corregirlas si su cambio las vuelve falsas. |
+| Cuando un comando falla | Si el error se parece a una trampa ya anotada, le llega esa nota. Si algo falló dos o más veces y luego funcionó, se le pide anotar la causa. |
+| Al abrir un subagente | El subagente también sabe que hay cerebro y cómo usarlo. |
+| Al terminar una respuesta | Si la sesión editó 3 o más archivos y no guardó nada, se le pide una vez repasar si hay algo que valga guardar. |
+| Antes de compactar | El resumen conserva lo pendiente de guardar y, al volver, el agente lo guarda. |
+
+Lo que se sugiere queda medido: `cerebro metricas <cerebro>` dice cuántas notas sugeridas abrió el agente.
+`npm run instalar -- --sin-hooks` los quita.
+
+### Revisión diaria y respaldo externo
+
+`npm run instalar:linux` programa con systemd una revisión cada día a las 8:00 (o al encender, si el equipo estaba
+apagado): aprende `alias` de las búsquedas que no encontraron nada y terminaron en una nota, comprueba las rutas
+que citan las notas contra el repositorio, verifica, propone qué consolidar y qué podar, y deja el resultado en
+`.revision.json` de cada cerebro, que Orbis muestra. A mano: `cerebro revision` (todos) o `cerebro aprender <cerebro>`.
+
+**Respaldo en otro disco:** crea una carpeta `Orbis-respaldo` en una memoria USB o un disco externo. Cada vez que
+esté conectado durante la revisión, Orbis copia ahí los cerebros completos, con su historial, y guarda los últimos
+14 días.
+
+### Servidor MCP
+
+```bash
+npm run build
+npm run instalar -- --mcp
+```
+
+Registra el servidor `orbis` en Claude Code (para todos tus proyectos) y, si está instalada, en la app de escritorio
+de Claude (hay que reiniciarla). El agente ve herramientas en vez de comandos de Bash: `cerebros`, `mapa`, `buscar`,
+`leer`, `vecinos`, `verificar` y `consolidar` (solo leen), y `escribir`, `cerrar` y `estado`. Si no se nombra el
+cerebro, usa el del proyecto. Pasan por el mismo núcleo que el CLI, con las mismas reglas, y su actividad se ve en
+Orbis igual. No usa dependencias ni red: habla MCP por la entrada y salida estándar.
+
+`npm run instalar -- --sin-mcp` lo quita y `npm run desinstalar` también. Se combina con los hooks:
+`npm run instalar -- --hooks --mcp`.
 
 ### Abrir Orbis cada día
 
@@ -251,6 +321,10 @@ Qué se decidió, **por qué**, y enlaces a lo relacionado: [[servicio-de-consul
 | Doble clic en el fondo, o `0` | Vuelve a la vista completa. |
 | `/` o `Ctrl K` | Buscar. |
 | `R` | Revisar lo nuevo. |
+| `N` · `E` | Nota nueva · editar la nota abierta. |
+| `C` | Captura rápida. |
+| `H` | Historial de la nota abierta. |
+| `B` · `D` · `S` | Bitácora · decisiones · tu semana. |
 | `Espacio` | Pausar o seguir en vivo. |
 | `Esc` | Cierra lo que esté abierto o recoge la neurona sacada. |
 | `?` | Muestra esta lista dentro de la app. |
@@ -259,9 +333,10 @@ Enlace directo a una nota: `http://127.0.0.1:4810/?cerebro=<nombre>&nota=<id>`.
 
 ## Privacidad
 
-- Orbis solo escucha en `127.0.0.1` y solo acepta lecturas (`GET`): nadie más en la red puede entrar y la app no
-  puede cambiar tus notas. También rechaza otros `Host`, para que una página web cualquiera no pueda leerlas.
-- Tus cerebros viven en `Documents\Cerebros\` (o donde indique `CEREBRO_RAIZ`), **nunca dentro de este
+- Orbis solo escucha en `127.0.0.1`: nadie más en la red puede entrar. Rechaza otros `Host`, para que una página
+  web cualquiera no pueda leer tus notas, y solo acepta escrituras desde su propia ventana (origen exacto y un
+  token que cambia en cada arranque).
+- Tus cerebros viven en `~/Documents/Cerebros/` (o donde indique `CEREBRO_RAIZ`), **nunca dentro de este
   repositorio**. No los copies aquí.
 - Orbis no registra qué miras tú: lo que mide (las neuronas que crecen, el porcentaje en uso) es solo lo que leen
   los agentes.
@@ -293,15 +368,15 @@ npm test
 npm run build:app
 ```
 
-`npm test` corre las pruebas del núcleo, del CLI y del servidor (41). Crean sus cerebros en carpetas temporales:
+`npm test` corre las pruebas del núcleo, del CLI, de los hooks, del MCP y del servidor (51). Crean sus cerebros en carpetas temporales:
 no tocan los tuyos.
 
 ```
 Abrir Orbis.cmd     doble clic: abre la app sin ventana de terminal
 core/               formato de nota, grafo, búsqueda, mapa, reglas de escritura, mantenimiento, importadores, git y actividad
-cli/                el comando cerebro que usan los agentes (con sus pruebas)
+cli/                el comando cerebro que usan los agentes, y los hooks y el servidor MCP opcionales (con sus pruebas)
 skill/              la skill /cerebro que se instala en Claude Code
-servidor/           servidor local de Orbis (solo lectura, solo 127.0.0.1, actividad en vivo; con sus pruebas)
+servidor/           servidor local de Orbis (solo 127.0.0.1, escrituras solo desde la app, actividad en vivo; con sus pruebas)
 app/                la app visual: React 19 y Vite 6
 app/src/tejido/     el motor del tejido: lienzo 2D propio, con cámara, profundidad y física, sin librerías de grafos
 scripts/            instalador, desinstalador, lanzador sin ventana, icono y pruebas del apagado automático
@@ -312,5 +387,59 @@ Tras cambiar `core/`, `cli/` o la skill: `npm run build` y `npm run instalar`. T
 `npm run build:app` (el servidor lee `dist/app` en cada pedido, no hace falta reiniciarlo). El icono y sus copias
 se regeneran con `npm run icono`.
 
-Fuera de Windows no hay lanzador, pero el servidor y el CLI corren igual con Node: `npm run build:app` y luego
-`node servidor/servidor.ts`.
+### En Linux (GNOME)
+
+```bash
+npm ci
+npm run build:app
+npm run instalar:linux
+```
+
+`npm run instalar:linux` instala el logo, agrega Orbis al menú de aplicaciones y lo ancla al dock. El icono corre
+`scripts/orbis.sh`: levanta el servidor sin terminal, abre Orbis en una ventana propia de Firefox (sin barras y
+agrupada bajo su logo) y el servidor se apaga solo 3 minutos después de cerrarla. El registro queda en
+`~/.local/state/orbis/servidor.log`. Para quitarlo: `npm run instalar:linux -- --quitar`.
+
+### En el Mac
+
+```bash
+npm ci
+npm run build:app
+npm run instalar:mac
+```
+
+`npm run instalar:mac` crea `~/Applications/Orbis.app` con el logo (se abre desde Spotlight o el Dock) y el comando
+`orbis`. La app corre `scripts/orbis-mac.sh`: levanta el servidor sin terminal, abre Orbis en una ventana propia de
+Chrome (sin barras) y el servidor se apaga solo 3 minutos después de cerrarla. El registro queda en
+`~/Library/Logs/Orbis.log`. Con `-- --revision` programa además la revisión diaria con launchd (8:00, o al despertar
+el Mac). Para quitarlo: `npm run instalar:mac -- --quitar`.
+
+En el Mac, `npm run instalar` escribe los hooks y el MCP con la ruta completa de `node` (Claude abierto desde el
+Dock no carga el PATH de la terminal) y, si no hay `claude` en el PATH, usa el que trae la app de escritorio.
+
+Con trackpad: dos dedos arriba y abajo o un pellizco acercan y alejan; dos dedos de lado giran el tejido.
+
+#### Modo ligero (el de siempre)
+
+Orbis es ante todo la memoria de los agentes: el CLI, los hooks y el MCP funcionan con la ventana cerrada y sin el
+servidor. La ventana es para mirar y revisar, y no debe gastar mientras nadie la toca. Por eso arranca en modo
+ligero: sin vidrio esmerilado, grano, haces de luz ni resplandor, sin animaciones que no paran, y el tejido solo
+pinta cuando algo cambia (lo tocas, llega un cambio o un agente lee una nota). En reposo queda en un 2 % de un
+núcleo, medido en un MacBook Air M5.
+
+Los efectos completos vuelven abriendo `http://127.0.0.1:4810/?efectos=completos` (se recuerda) y se quitan con
+`?efectos=ligeros`. El interruptor es `LIGERO` en `app/src/lib/plataforma.ts`.
+
+#### Por qué pinta menos cuadros en reposo (efectos completos)
+
+En el Mac, Chrome recompone la ventana entera, con los paneles de vidrio encima, cada vez que algo cambia en
+pantalla, y eso cuesta casi lo mismo se mueva mucho o poco. Lo que gasta no es dibujar las neuronas sino cuántos
+cuadros distintos se piden por segundo. Por eso:
+
+- El tejido pinta a toda velocidad solo mientras lo tocas o algo se mueve de verdad; con algo encendido, a 30
+  cuadros; en reposo, a 20; y con la ventana en segundo plano y nada que mirar, a 10 (`ritmo` en `motor.ts`).
+- Lo que se mueve sin parar fuera del lienzo (los haces de luz, el giro de la marca) avanza en el mismo cuadro que
+  el tejido, y los halos van a pasos de 100 ms alineados entre sí (`app/src/lib/compas.ts`).
+
+Una animación nueva que no pare debe seguir esa regla: una sola a 60 cuadros por segundo gasta tanto como medio
+tejido.

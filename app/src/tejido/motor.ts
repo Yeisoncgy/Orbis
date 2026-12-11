@@ -1,6 +1,8 @@
 // El tejido: neuronas (notas) y fibras (enlaces) vivas en un lienzo, con cámara, profundidad y física propias.
 // Cada neurona se puede agarrar y jalar: sus fibras se estiran y arrastran a las notas con las que se comunica.
 import type { Tipo } from '../../../core/src/tipos.ts';
+import { alCompas } from '../lib/compas.ts';
+import { ES_MAC, LIGERO } from '../lib/plataforma.ts';
 import { COLOR_TIPO, ETIQUETA_TIPO, ORDEN_TIPOS, SINGULAR_TIPO } from '../lib/tipos.ts';
 
 export interface Neurona {
@@ -308,8 +310,31 @@ export function crearTejido(lienzo: HTMLCanvasElement, oyentes: Oyentes): Tejido
   let P: number[][] = [];
   let vivo = true;
   let despierto = 0;
+  /** la física ya no mueve nada (aunque siga despierta por tener una neurona fuera) */
+  let calma = true;
   let nacio = performance.now();
   let previo = performance.now();
+  /**
+   * Cuánto le queda por pintar a toda velocidad, en milisegundos: se recarga cuando alguien lo toca o algo cambia.
+   * Se descuenta solo con los cuadros que de verdad se pintan: si la ventana estaba tapada o dormida cuando llegó
+   * el cambio, al volver lo pinta igual (con un reloj de pared se quedaba con la imagen vieja o en blanco).
+   */
+  let porPintar = 0;
+  const avivar = (ms = 1400) => {
+    porPintar = Math.max(porPintar, ms);
+  };
+  let enfocada = document.hasFocus();
+  const alEnfocar = () => {
+    enfocada = true;
+    avivar(600);
+  };
+  const alDesenfocar = () => {
+    enfocada = false;
+  };
+  const alVolver = () => avivar();
+  document.addEventListener('visibilitychange', alVolver);
+  addEventListener('focus', alEnfocar);
+  addEventListener('blur', alDesenfocar);
   let fibraLuz = 1;
   let arrastre: { x: number; y: number; ry: number; rx: number; movio: boolean; nodo: number; z: number; px: number; py: number; ox: number; oy: number; zv: number } | undefined;
   /** neurona → momento en que la tocó un agente */
@@ -319,6 +344,7 @@ export function crearTejido(lienzo: HTMLCanvasElement, oyentes: Oyentes): Tejido
   const plancton = Array.from({ length: 130 }, () => ({ p: [(azar() - 0.5) * 3.6, (azar() - 0.5) * 2.6, (azar() - 0.5) * 3.6] as V3, v: 0.00002 + azar() * 0.00005, f: azar() * 6.283, r: 1 + azar() * 2.4 }));
 
   function medir() {
+    avivar();
     const dpr = Math.min(2, devicePixelRatio || 1);
     ancho = lienzo.clientWidth;
     alto = lienzo.clientHeight;
@@ -405,6 +431,7 @@ export function crearTejido(lienzo: HTMLCanvasElement, oyentes: Oyentes): Tejido
       if (suelta(b)) { B.v[0] -= dx * tiron * pb; B.v[1] -= dy * tiron * pb; B.v[2] -= dz * tiron * pb; }
     }
     let energia = 0;
+    let movimiento = 0; // la velocidad de la neurona que más se mueve
     puntos.forEach((d, i) => {
       if (i === jalada || i === desplegada) return;
       const n = enAbanico.get(i);
@@ -413,6 +440,7 @@ export function crearTejido(lienzo: HTMLCanvasElement, oyentes: Oyentes): Tejido
         for (let k = 0; k < 3; k++) {
           d.v[k] = (d.v[k] + (puestos[n][k] - d.p[k]) * 0.1 * paso) * 0.76;
           d.p[k] += d.v[k] * paso;
+          movimiento = Math.max(movimiento, Math.abs(d.v[k]));
         }
         return;
       }
@@ -420,9 +448,13 @@ export function crearTejido(lienzo: HTMLCanvasElement, oyentes: Oyentes): Tejido
         d.v[k] = (d.v[k] + (d.a[k] - d.p[k]) * 0.02 * paso) * 0.86;
         d.p[k] += d.v[k] * paso;
         energia += Math.abs(d.v[k]) + Math.abs(d.a[k] - d.p[k]) * 0.05;
+        movimiento = Math.max(movimiento, Math.abs(d.v[k]));
       }
     });
-    if (energia < 0.0008 && jalada < 0 && desplegada < 0) despierto = 0;
+    // con una neurona fuera, sus vecinas quedan estiradas lejos de su sitio: ahí la calma es que ninguna se mueva
+    // ya a la vista (la que más se mueve, menos de una décima de píxel por cuadro)
+    calma = jalada < 0 && (desplegada >= 0 ? movimiento < 0.00015 : energia < 0.0008);
+    if (calma && desplegada < 0) despierto = 0;
   }
 
   function rotulo(i: number, texto: string, fuerte: boolean, puestos: number[][], alfa = 1) {
@@ -470,6 +502,8 @@ export function crearTejido(lienzo: HTMLCanvasElement, oyentes: Oyentes): Tejido
     desde = lados.map((lista) => limitar(lista.indexOf(viene) - 6, 0, Math.max(0, lista.length - POR_LADO)));
     armar(true);
     despierto = 1;
+    calma = false;
+    avivar(2500);
     oyentes.alJalar(puntos[i].id, lados[0].length, lados[1].length, rastro.map((j) => puntos[j].id));
   }
   // el abanico muestra una ventana de cada lista; con la rueda la ventana corre
@@ -495,6 +529,8 @@ export function crearTejido(lienzo: HTMLCanvasElement, oyentes: Oyentes): Tejido
       desde[n] = nuevo;
       armar(false);
       despierto = 1;
+      calma = false;
+      avivar(2500);
     }
     return true;
   }
@@ -519,6 +555,8 @@ export function crearTejido(lienzo: HTMLCanvasElement, oyentes: Oyentes): Tejido
     cajas = [];
     destino = undefined;
     despierto = 1;
+    calma = false;
+    avivar(2500);
     if (elegida < 0) meta.zoom = Math.min(meta.zoom, 1);
     oyentes.alJalar(undefined, 0, 0, []);
   }
@@ -530,6 +568,8 @@ export function crearTejido(lienzo: HTMLCanvasElement, oyentes: Oyentes): Tejido
     meta.volando = true;
     for (const d of puntos) d.v = [0, 0, 0];
     despierto = 1;
+    calma = false;
+    avivar(2500);
   }
   // con el abanico abierto la tarjeta no sigue al cursor: se pone junto al nombre señalado, por fuera,
   // y si ahí no cabe, al otro lado, debajo o encima; así no tapa ningún nombre
@@ -652,19 +692,47 @@ export function crearTejido(lienzo: HTMLCanvasElement, oyentes: Oyentes): Tejido
       if (total > m) {
         ctx.font = '500 12px "Figtree Variable", sans-serif';
         ctx.fillStyle = 'rgba(230,251,255,.56)';
-        ctx.fillText(`${desde[n] + 1} a ${desde[n] + m} de ${total}  ·  gira la rueda para ver las demás`, x, c[1] + ((m - 1) / 2) * PASO + 32);
+        ctx.fillText(`${desde[n] + 1} a ${desde[n] + m} de ${total}  ·  ${ES_MAC ? 'desliza con dos dedos' : 'gira la rueda'} para ver las demás`, x, c[1] + ((m - 1) / 2) * PASO + 32);
       }
     }
     ctx.textAlign = 'left';
     ctx.globalAlpha = 1;
   }
 
+  /**
+   * Cada cuánto pinta, en milisegundos (0 = cada cuadro de la pantalla; negativo = no hay nada que pintar). Recomponer la pantalla entera
+   * con los paneles de vidrio encima es lo que más gasta, así que solo va a toda velocidad mientras
+   * alguien lo toca o algo se mueve de verdad. Con algo encendido (una nota elegida, un agente leyendo)
+   * basta la mitad; en reposo todo es lento (una vuelta cada cinco minutos) y basta un tercio. Con la
+   * ventana en segundo plano: un tercio mientras un agente lee, y diez por segundo si no hay nada que mirar.
+   */
+  function ritmo(ahora: number): number {
+    const movido = arrastre !== undefined || meta.volando || (despierto > 0 && !calma) || ondas.length > 0 || porPintar > 0 || ahora - nacio < 4600
+      || Math.abs(cam.vry) + Math.abs(cam.vrx) > 0.0004 || Math.abs(meta.zoom - cam.zoom) > 0.004;
+    // modo ligero: a toda velocidad mientras algo se mueve, despacio mientras un agente lee, y si no, nada
+    if (LIGERO) return movido ? 0 : tocadas.size > 0 ? 66 : -1;
+    const encendido = tocadas.size > 0 || sobre >= 0 || elegida >= 0 || desplegada >= 0 || resaltadas.size > 0 || hilo.length > 1;
+    if (enfocada) return movido ? 0 : encendido ? 33 : 50;
+    return movido ? 33 : tocadas.size > 0 ? 50 : 100;
+  }
+
   function cuadro(ahora: number) {
     if (!vivo) return;
     requestAnimationFrame(cuadro);
-    const dt = Math.min(50, ahora - previo);
+    if (document.hidden || !ancho) {
+      previo = ahora;
+      return;
+    }
+    const paso = ritmo(ahora);
+    if (paso < 0) {
+      previo = ahora;
+      return;
+    }
+    if (paso && ahora - previo < paso - 4) return;
+    const dt = Math.min(110, ahora - previo);
     previo = ahora;
-    if (document.hidden || !ancho) return;
+    porPintar = Math.max(0, porPintar - dt);
+    alCompas(ahora);
     const k = 1 - Math.exp(-dt / 160);
 
     // cámara: inercia al soltar, vuelo suave al elegir, giro lento cuando nadie la toca
@@ -681,7 +749,7 @@ export function crearTejido(lienzo: HTMLCanvasElement, oyentes: Oyentes): Tejido
       }
     }
     // el giro es muy lento (una vuelta cada cinco minutos) y arranca y frena sin tirones
-    const quiereGirar = gira && !quieto && !arrastre && !meta.volando && elegida < 0 && desplegada < 0 && sobre < 0;
+    const quiereGirar = gira && !quieto && !LIGERO && !arrastre && !meta.volando && elegida < 0 && desplegada < 0 && sobre < 0;
     velGiro += ((quiereGirar ? 0.000021 : 0) - velGiro) * k * 0.22;
     cam.ry += dt * velGiro;
     cam.zoom += (meta.zoom - cam.zoom) * k * 0.7;
@@ -791,7 +859,11 @@ export function crearTejido(lienzo: HTMLCanvasElement, oyentes: Oyentes): Tejido
     }
 
     // fibras encendidas: de la neurona enfocada, de la que se señala, del hilo y de lo que acaba de leer un agente
-    for (const [i, cuando] of tocadas) if (ahora - cuando > IMPULSO_MS) tocadas.delete(i);
+    for (const [i, cuando] of tocadas) {
+      if (ahora - cuando <= IMPULSO_MS) continue;
+      tocadas.delete(i);
+      avivar(1200);
+    }
     const focos = new Set<number>(foco >= 0 ? tocadas.keys() : [...hilo, ...tocadas.keys()]);
     if (abierta) focos.clear();
     else if (foco >= 0) focos.add(foco);
@@ -939,16 +1011,19 @@ export function crearTejido(lienzo: HTMLCanvasElement, oyentes: Oyentes): Tejido
       for (const i of orden) if (i === desplegada || enAbanico.has(i)) pintar(i);
     }
 
-    // resplandor: la luz del tejido se derrama un poco en el agua
-    ctx.globalCompositeOperation = 'source-over';
-    gBrillo.globalCompositeOperation = 'copy';
-    gBrillo.drawImage(lienzo, 0, 0, brillo.width, brillo.height);
-    gBrillo2.clearRect(0, 0, brillo2.width, brillo2.height);
-    gBrillo2.filter = 'blur(6px)';
-    gBrillo2.drawImage(brillo, 0, 0);
+    // resplandor: la luz del tejido se derrama un poco en el agua (copia el lienzo entero: solo con los efectos completos)
+    if (!LIGERO) {
+      ctx.globalCompositeOperation = 'source-over';
+      gBrillo.globalCompositeOperation = 'copy';
+      gBrillo.drawImage(lienzo, 0, 0, brillo.width, brillo.height);
+      gBrillo2.clearRect(0, 0, brillo2.width, brillo2.height);
+      gBrillo2.filter = 'blur(6px)';
+      gBrillo2.drawImage(brillo, 0, 0);
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = 0.3;
+      ctx.drawImage(brillo2, 0, 0, ancho, alto);
+    }
     ctx.globalCompositeOperation = 'lighter';
-    ctx.globalAlpha = 0.3;
-    ctx.drawImage(brillo2, 0, 0, ancho, alto);
 
     // onda de cada lectura recién llegada
     for (const [i, cuando] of tocadas) {
@@ -1100,6 +1175,7 @@ export function crearTejido(lienzo: HTMLCanvasElement, oyentes: Oyentes): Tejido
   };
   let toque = { i: -1, t: 0 };
   const alBajar = (e: PointerEvent) => {
+    avivar();
     const [x, y] = local(e);
     const nodo = masCercana(x, y);
     arrastre = { x: e.clientX, y: e.clientY, ry: cam.ry, rx: cam.rx, movio: false, nodo, z: nodo >= 0 ? P[nodo][3] : 1, px: x, py: y, ox: nodo >= 0 ? P[nodo][0] - x : 0, oy: nodo >= 0 ? P[nodo][1] - y : 0, zv: nodo >= 0 ? P[nodo][2] : 0 };
@@ -1108,6 +1184,7 @@ export function crearTejido(lienzo: HTMLCanvasElement, oyentes: Oyentes): Tejido
     lienzo.setPointerCapture(e.pointerId);
   };
   const alMover = (e: PointerEvent) => {
+    avivar();
     if (arrastre) {
       const dx = e.clientX - arrastre.x, dy = e.clientY - arrastre.y;
       if (!arrastre.movio && Math.abs(dx) + Math.abs(dy) > 4) {
@@ -1150,6 +1227,7 @@ export function crearTejido(lienzo: HTMLCanvasElement, oyentes: Oyentes): Tejido
     else oyentes.alPasar(i >= 0 ? puntos[i].id : undefined, e.clientX, e.clientY);
   };
   const alSubir = (e: PointerEvent) => {
+    avivar();
     const fue = arrastre;
     arrastre = undefined;
     if (!fue) return;
@@ -1175,12 +1253,14 @@ export function crearTejido(lienzo: HTMLCanvasElement, oyentes: Oyentes): Tejido
     oyentes.alElegir(i >= 0 ? puntos[i].id : undefined);
   };
   const alSalir = () => {
+    avivar();
     if (arrastre) return;
     sobre = -1;
     oyentes.alPasar(undefined, 0, 0);
   };
   const alRodar = (e: WheelEvent) => {
     e.preventDefault();
+    avivar();
     // con una neurona fuera, la rueda corre la lista del lado donde está el cursor si no cabe entera
     if (desplegada >= 0 && !arrastre) {
       const n = local(e)[0] > P[desplegada][0] ? 1 : 0;
@@ -1192,7 +1272,19 @@ export function crearTejido(lienzo: HTMLCanvasElement, oyentes: Oyentes): Tejido
         return;
       }
     }
-    meta.zoom = limitar(meta.zoom * (e.deltaY < 0 ? 1.12 : 0.89), 0.55, 3.2);
+    // Proporcional a lo que se desliza: una rueda manda pocos eventos grandes y un trackpad, decenas
+    // de eventos pequeños por gesto (con un salto fijo por evento, el zoom se iba de golpe a un extremo).
+    const unidad = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
+    const dx = e.deltaX * unidad, dy = e.deltaY * unidad;
+    if (e.ctrlKey) {
+      // pellizco en el trackpad: llega como rueda con Ctrl
+      meta.zoom = limitar(meta.zoom * Math.exp(-limitar(dy, -40, 40) * 0.012), 0.55, 3.2);
+    } else if (Math.abs(dx) > Math.abs(dy) * 1.5) {
+      // dos dedos de lado: gira el tejido, como al arrastrar el fondo
+      meta.volando = false;
+      cam.vry = 0;
+      cam.ry -= limitar(dx, -150, 150) * 0.003;
+    } else meta.zoom = limitar(meta.zoom * Math.exp(-limitar(dy, -150, 150) * 0.0016), 0.55, 3.2);
   };
   lienzo.addEventListener('pointerdown', alBajar);
   lienzo.addEventListener('pointermove', alMover);
@@ -1215,6 +1307,7 @@ export function crearTejido(lienzo: HTMLCanvasElement, oyentes: Oyentes): Tejido
 
   return {
     datos(neuronas, pares) {
+      avivar(1600);
       const id = elegida >= 0 ? puntos[elegida]?.id : undefined;
       const delHilo = hilo.map((i) => puntos[i]?.id);
       const otra = puntos.length === 0 || !neuronas.some((n) => indice.has(n.id));
@@ -1286,6 +1379,7 @@ export function crearTejido(lienzo: HTMLCanvasElement, oyentes: Oyentes): Tejido
       });
     },
     elegir(id) {
+      avivar();
       elegida = id ? (indice.get(id) ?? -1) : -1;
       // una nota del abanico se abre sin mover nada; cualquier otra recoge lo desplegado
       if (desplegada >= 0 && (elegida < 0 || elegida === desplegada || enAbanico.has(elegida))) return;
@@ -1296,22 +1390,28 @@ export function crearTejido(lienzo: HTMLCanvasElement, oyentes: Oyentes): Tejido
       } else meta.zoom = Math.min(meta.zoom, 1);
     },
     hilo(ids) {
+      avivar(900);
       hilo = [...new Set(varios(ids))];
     },
     pulso(ids) {
+      avivar(400);
       const ahora = performance.now();
       for (const i of varios(ids)) tocadas.set(i, ahora);
     },
     soloTipo(tipo) {
+      avivar(900);
       solo = tipo;
     },
     resaltar(ids) {
+      avivar(900);
       resaltadas = new Set(varios(ids));
     },
     girar(v) {
+      avivar();
       gira = v;
     },
     margenes(m) {
+      avivar();
       margen = m;
     },
     recoger,
@@ -1321,6 +1421,7 @@ export function crearTejido(lienzo: HTMLCanvasElement, oyentes: Oyentes): Tejido
     },
     tecla(tecla) {
       if (desplegada < 0 || arrastre) return false;
+      avivar();
       if (tecla === 'Backspace') {
         if (rastro.length < 2) return false;
         sacar(rastro[rastro.length - 2]);
@@ -1361,6 +1462,9 @@ export function crearTejido(lienzo: HTMLCanvasElement, oyentes: Oyentes): Tejido
     destruir() {
       vivo = false;
       observador.disconnect();
+      document.removeEventListener('visibilitychange', alVolver);
+      removeEventListener('focus', alEnfocar);
+      removeEventListener('blur', alDesenfocar);
       lienzo.removeEventListener('pointerdown', alBajar);
       lienzo.removeEventListener('pointermove', alMover);
       lienzo.removeEventListener('pointerup', alSubir);

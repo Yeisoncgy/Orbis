@@ -1,12 +1,14 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { motion } from 'framer-motion';
-import { Waypoints, X } from 'lucide-react';
+import { Archive, Check, History, Pencil, RotateCcw, Waypoints, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import type { Estado } from '../../../core/src/tipos.ts';
 import { api, type NotaApi, type VecinoApi } from '../lib/api.ts';
 import { useApp } from '../lib/estado.ts';
 import { fechaCorta, haceCuanto } from '../lib/tiempo.ts';
 import { COLOR_TIPO, SINGULAR_TIPO } from '../lib/tipos.ts';
 import { contenido, Copiar, MUELLE } from './comun.tsx';
+import { confirmar } from './Confirmacion.tsx';
 
 /** El vecindario de una nota: ella al centro y, alrededor, las notas con las que se comunica */
 function Vecindario({ nota }: { nota: NotaApi }) {
@@ -101,22 +103,46 @@ function Lista({ titulo, notas }: { titulo: string; notas: VecinoApi[] }) {
 }
 
 export function Nota({ cerebro, id }: { cerebro: string; id: string }) {
-  const seleccionar = useApp((s) => s.seleccionar);
+  const { seleccionar, editar, verHistorial, avisar, marcarPropio } = useApp();
+  const cliente = useQueryClient();
+  const [cambiando, setCambiando] = useState(false);
+  const marcar = async (estado: Estado, texto: string) => {
+    if (estado === 'obsoleta' && !(await confirmar({ titulo: '¿Retirar esta nota?', texto: 'Se oculta del tejido y del mapa, pero no se borra: se puede recuperar.', si: 'Retirar', destructivo: true }))) return;
+    setCambiando(true);
+    try {
+      marcarPropio();
+      await api.estado(cerebro, [id], estado);
+      for (const clave of ['nota', 'grafo', 'revisar', 'cerebros', 'salud', 'resumen', 'decisiones', 'historial']) void cliente.invalidateQueries({ queryKey: [clave] });
+      avisar(texto);
+    } catch (e) {
+      avisar(e instanceof Error ? e.message : String(e));
+    } finally {
+      setCambiando(false);
+    }
+  };
   const { data: nota, error } = useQuery({ queryKey: ['nota', cerebro, id], queryFn: () => api.nota(cerebro, id), placeholderData: (p) => p });
   const html = useMemo(() => (nota ? contenido(nota) : ''), [nota]);
   const color = nota ? COLOR_TIPO[nota.tipo] : '#7CFFE1';
   const avisos: string[] = [];
   if (nota?.fusionadaEn) avisos.push(`Se fusionó en otra nota: ${nota.fusionadaEn}.`);
   else if (nota?.estado === 'obsoleta') avisos.push('Retirada: se conserva como historia.');
-  if (nota?.estado === 'reciente') avisos.push('Sin revisar: la escribió un agente y nadie la ha consolidado.');
+  if (nota?.estado === 'reciente') avisos.push(nota.origen === 'persona' ? 'Sin revisar: la capturaste tú y queda por ordenar.' : 'Sin revisar: la escribió un agente y nadie la ha consolidado.');
   if (nota?.vencida) avisos.push(`Vencida desde el ${fechaCorta(nota.validoHasta ?? '')}.`);
   if (nota?.revisar) avisos.push(`Por revisar: ${nota.revisar}`);
 
   return (
     <motion.aside className="panel nota vidrio" style={{ '--punto': color } as React.CSSProperties} initial={{ opacity: 0, x: 60, filter: 'blur(10px)' }} animate={{ opacity: 1, x: 0, filter: 'blur(0px)' }} exit={{ opacity: 0, x: 40, filter: 'blur(8px)' }} transition={MUELLE}>
-      <button type="button" className="cerrar" onClick={() => seleccionar(undefined)} aria-label="Cerrar la nota">
-        <X size={18} />
-      </button>
+      <div className="herramientas-n">
+        <button type="button" onClick={() => editar({ id })} aria-label="Editar la nota" title="Editar (E)">
+          <Pencil size={16} />
+        </button>
+        <button type="button" onClick={() => verHistorial(id)} aria-label="Historial de la nota" title="Historial (H)">
+          <History size={16} />
+        </button>
+        <button type="button" onClick={() => seleccionar(undefined)} aria-label="Cerrar la nota" title="Cerrar (Esc)">
+          <X size={18} />
+        </button>
+      </div>
       {error && <p className="vacio">No se pudo abrir la nota: {error.message}</p>}
       {nota && (
         <motion.div key={nota.id} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.35 }}>
@@ -166,7 +192,7 @@ export function Nota({ cerebro, id }: { cerebro: string; id: string }) {
             {nota.origen && (
               <div>
                 <dt>La escribió</dt>
-                <dd>{nota.origen === 'importacion' ? 'una importación' : `un ${nota.origen}`}</dd>
+                <dd>{nota.origen === 'importacion' ? 'una importación' : nota.origen === 'persona' ? 'tú (o una persona)' : `un ${nota.origen}`}</dd>
               </div>
             )}
             {nota.fuente?.length ? (
@@ -185,8 +211,28 @@ export function Nota({ cerebro, id }: { cerebro: string; id: string }) {
           <Lista titulo="Enlaza a" notas={nota.salientes} />
           <Lista titulo="La enlazan" notas={nota.entrantes} />
           <div className="acciones">
-            <button type="button" className="boton fuerte" onClick={() => dispatchEvent(new CustomEvent('orbis:sacar', { detail: nota.id }))}>
+            <button type="button" className="boton fuerte" onClick={() => editar({ id: nota.id })}>
+              <Pencil size={15} strokeWidth={2.2} /> Editar
+            </button>
+            {nota.estado === 'reciente' && (
+              <button type="button" className="boton aprobar" disabled={cambiando} onClick={() => void marcar('consolidada', 'Nota revisada: ya es de fiar')}>
+                <Check size={15} /> Darla por revisada
+              </button>
+            )}
+            {nota.estado === 'obsoleta' ? (
+              <button type="button" className="boton" disabled={cambiando} onClick={() => void marcar('consolidada', 'Nota recuperada')}>
+                <RotateCcw size={15} /> Recuperarla
+              </button>
+            ) : (
+              <button type="button" className="boton" disabled={cambiando} onClick={() => void marcar('obsoleta', 'Nota retirada: se conserva en el historial')}>
+                <Archive size={15} /> Retirar
+              </button>
+            )}
+            <button type="button" className="boton" onClick={() => dispatchEvent(new CustomEvent('orbis:sacar', { detail: nota.id }))}>
               <Waypoints size={15} strokeWidth={2.2} /> Sacarla del tejido
+            </button>
+            <button type="button" className="boton" onClick={() => verHistorial(nota.id)}>
+              <History size={15} /> Historial
             </button>
             <Copiar texto={`[[${nota.id}]]`} aviso="Enlace copiado">
               Copiar enlace

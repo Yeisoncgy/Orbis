@@ -25,7 +25,8 @@ export const NOMBRE_RELACION: Record<Relacion, string> = {
   contradice: 'Contradice a',
 };
 
-export type Accion = 'mapa' | 'leer' | 'buscar' | 'escribir' | 'estado';
+/** `sugerir`: notas que los hooks le pasaron a un agente sin que las pidiera */
+export type Accion = 'mapa' | 'leer' | 'buscar' | 'escribir' | 'estado' | 'sugerir';
 
 export interface MetaCerebro {
   nombre: string;

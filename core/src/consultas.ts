@@ -63,12 +63,13 @@ export async function regenerarMapa(nombre: string): Promise<void> {
   await guardarMapa(nombre, `${CABECERA_MAPA}\n${await mapaRaiz(nombre)}\n`);
 }
 
-export async function mapa(nombre: string, selector?: string): Promise<string> {
+/** `presupuesto`: otro tope solo para esta vez (los hooks piden uno corto); no reescribe MAPA.md */
+export async function mapa(nombre: string, selector?: string, presupuesto?: number): Promise<string> {
   const meta = await leerMeta(nombre);
   const { grafo, errores } = await abrir(nombre);
   const uso = await leerUso(nombre);
-  const texto = textoMapa(meta, grafo, errores, uso, selector);
-  if (!selector) await guardarMapa(nombre, `${CABECERA_MAPA}\n${texto}\n`);
+  const texto = textoMapa(presupuesto ? { ...meta, presupuestoMapa: presupuesto } : meta, grafo, errores, uso, selector);
+  if (!selector && !presupuesto) await guardarMapa(nombre, `${CABECERA_MAPA}\n${texto}\n`);
   await registrarActividad(nombre, 'mapa', [], { consulta: selector, tokens: tokensDe(texto) });
   return texto;
 }

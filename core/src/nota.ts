@@ -16,8 +16,10 @@ export function slug(texto: string): string {
     .replace(/-+$/g, '');
 }
 
+/** La fecha de hoy donde está la persona, no en UTC: en Colombia, de las 7 pm a la medianoche UTC ya es mañana */
 export function hoy(): string {
-  return new Date().toISOString().slice(0, 10);
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
 // [[destino]], [[destino|alias]], [[destino#seccion]]

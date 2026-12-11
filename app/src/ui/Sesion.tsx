@@ -1,11 +1,11 @@
 import { AnimatePresence, motion } from 'framer-motion';
-import { BookOpen, Map as IconoMapa, Pause, PenLine, Play, Radio, Search, SearchX, Tag } from 'lucide-react';
+import { BookOpen, Map as IconoMapa, Pause, PenLine, Play, Radio, Search, SearchX, Sparkles, Tag } from 'lucide-react';
 import { useMemo } from 'react';
 import { useApp } from '../lib/estado.ts';
 import { hora, nombreSesion, type ClasePaso, type Sesion } from '../lib/sesiones.ts';
 import { miles, MUELLE, SUAVE } from './comun.tsx';
 
-const ICONO: Record<ClasePaso, typeof Search> = { mapa: IconoMapa, buscar: Search, falla: SearchX, leer: BookOpen, escribir: PenLine, estado: Tag };
+const ICONO: Record<ClasePaso, typeof Search> = { mapa: IconoMapa, buscar: Search, falla: SearchX, leer: BookOpen, escribir: PenLine, estado: Tag, sugerir: Sparkles };
 
 /** El hilo de un pensamiento: qué buscó, qué leyó, dónde no encontró nada y qué escribió */
 export function Hilo({ sesion, momento }: { sesion?: Sesion; momento?: number }) {

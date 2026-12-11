@@ -8,6 +8,11 @@ import { usePestana } from './lib/pestana.ts';
 import { agrupar } from './lib/sesiones.ts';
 import { Tejido } from './tejido/Tejido.tsx';
 import { Buscador } from './ui/Buscador.tsx';
+import { Captura } from './ui/Captura.tsx';
+import { Confirmacion } from './ui/Confirmacion.tsx';
+import { Editor } from './ui/Editor.tsx';
+import { Historial } from './ui/Historial.tsx';
+import { Vistas } from './ui/Vistas.tsx';
 import { Marca } from './ui/Marca.tsx';
 import { Atajos, Avisos, Barra, Camino, Titular, Vitales } from './ui/Marco.tsx';
 import { Nota } from './ui/Nota.tsx';
@@ -63,7 +68,8 @@ export function App() {
     () =>
       pulsos.escuchar((ids, accion) => {
         const s = useApp.getState();
-        if (s.sesion !== undefined || !ids.length || !VERBO[accion]) return;
+        // lo que acaba de hacer la persona desde la app ya tuvo su aviso
+        if (s.sesion !== undefined || !ids.length || !VERBO[accion] || Date.now() < s.propioHasta) return;
         s.avisar(`${VERBO[accion]} ${titulos.get(ids[0]) ?? ids[0]}${ids.length > 1 ? ` y ${ids.length - 1} más` : ''}`, 'vivo');
       }),
     [titulos],
@@ -96,13 +102,28 @@ export function App() {
       if (e.key === 'Escape') {
         if (s.buscando) return s.setBuscando(false);
         if (s.atajos) return s.setAtajos(false);
+        if (s.capturando) return s.setCapturando(false);
+        if (s.editando) return void dispatchEvent(new Event('orbis:cerrar-editor'));
+        if (s.historial) return s.verHistorial(undefined);
+        if (s.vista) return void dispatchEvent(new Event('orbis:cerrar-vista'));
         if (s.revisando) return s.setRevisando(false);
         if (s.resaltadas.length) return s.resaltar([]);
         if (s.seleccion) return s.seleccionar(undefined);
         if (s.jalando) return void dispatchEvent(new Event('orbis:recoger'));
         if (s.sesion) return s.setEnVivo(true);
       }
-      if (escribiendo || s.buscando || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (escribiendo || s.buscando || s.editando || s.capturando || e.ctrlKey || e.metaKey || e.altKey) return;
+      const tapado = s.revisando || s.historial || s.atajos;
+      if (!tapado) {
+        if (e.key === 'n') return void (e.preventDefault(), s.editar({}));
+        if (e.key === 'c') return void (e.preventDefault(), s.setCapturando(true));
+        if (e.key === 'b') return s.abrirVista('bitacora');
+        if (e.key === 'd') return s.abrirVista('decisiones');
+        if (e.key === 's') return s.abrirVista('semana');
+        if (e.key === 'e' && s.seleccion && !s.vista) return void (e.preventDefault(), s.editar({ id: s.seleccion }));
+        if (e.key === 'h' && s.seleccion && !s.vista) return s.verHistorial(s.seleccion);
+      }
+      if (s.vista) return;
       if (e.key === 'r' && !s.revisando) s.setRevisando(true);
       if (e.key === '?') s.setAtajos(!s.atajos);
       if (e.key === ' ' && !s.revisando) {
@@ -163,7 +184,12 @@ export function App() {
       <Cinta sesiones={sesiones} mostrada={mostrada} />
       <Buscador cerebro={cerebro} />
       <Revisar cerebro={cerebro} />
+      <Vistas cerebro={cerebro} />
+      <Historial cerebro={cerebro} />
+      <Editor cerebro={cerebro} />
+      <Captura cerebros={cerebros} cerebro={cerebro} />
       <Atajos />
+      <Confirmacion />
     </>
   );
 }

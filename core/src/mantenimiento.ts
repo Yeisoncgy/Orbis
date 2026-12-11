@@ -22,6 +22,7 @@ import {
 import { buscarEnGrafo, parecidoDeTitulo } from './busqueda.ts';
 import { abrir, regenerarMapa } from './consultas.ts';
 import { enlaceExterno, indiceDeNotas, resolverEnlace } from './grafo.ts';
+import { usoDeSugerencias } from './contexto.ts';
 import { PRESUPUESTO_MAPA, textoMapa } from './mapa.ts';
 import { ErrorNota, hoy, slug, tokensDe, vencida } from './nota.ts';
 import { DESCRIPCION_RECOMENDADA, NOTA_LARGA_TOKENS, pareceCodigo } from './reglas.ts';
@@ -109,7 +110,7 @@ async function rutasDelRepo(raizRepo: string): Promise<Set<string>> {
 }
 
 /** Rutas de archivo que una nota cita: su `fuente` y lo que escribe entre comillas invertidas con forma de ruta */
-function rutasCitadas(nota: Nota): string[] {
+export function rutasCitadas(nota: Nota): string[] {
   const citadas = new Set<string>();
   // parecen rutas pero no lo son: tipos MIME, direcciones web sin https, paquetes de npm, eventos con puntos
   const esRuta = (t: string) => {
@@ -480,6 +481,12 @@ export async function metricas(nombre: string, dias = 30): Promise<string> {
     `El mapa que se carga en cada sesión cuesta ~${tokensDe(textoMapa(meta, grafo, errores, uso))} tokens.`,
     `Notas leídas alguna vez: ${leidas} de ${vivas.length} (${vivas.length ? Math.round((100 * leidas) / vivas.length) : 0} %).`,
   ];
+  const sug = usoDeSugerencias(eventos);
+  if (sug.sugeridas) {
+    lineas.push(
+      `Sugeridas por los hooks: ${sug.sugeridas} notas en ${sug.sesiones} sesiones; el agente abrió ${sug.leidas} (${Math.round((100 * sug.leidas) / sug.sugeridas)} %).`,
+    );
+  }
   if (proyectos.size) lineas.push(`Por proyecto: ${[...proyectos].sort((a, b) => b[1] - a[1]).map(([p, c]) => `${p} ${c}`).join(', ')}`);
   if (masLeidas.length) lineas.push(`Más leídas: ${masLeidas.join(', ')}`);
   if (vacias.size) {

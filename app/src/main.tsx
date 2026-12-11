@@ -2,6 +2,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App.tsx';
+import { llevarElCompas } from './lib/compas.ts';
+import { LIGERO } from './lib/plataforma.ts';
 import './estilos.css';
 
 const cliente = new QueryClient({
@@ -23,4 +25,6 @@ async function iniciar() {
   );
 }
 
+document.documentElement.classList.toggle('ligero', LIGERO);
+llevarElCompas();
 void iniciar();

@@ -1,4 +1,4 @@
-// CLI de Cerebro. Es la puerta de los agentes (los hooks y el MCP están bloqueados por política corporativa).
+// CLI de Cerebro. Es la puerta de los agentes; los hooks opcionales (cli/hooks.ts) usan el mismo núcleo.
 // Solo lee y escribe dentro de la raíz de cerebros y de la carpeta de respaldos; el único proceso que lanza es git.
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -17,7 +17,9 @@ import {
   vecinos,
   type EntradaNota,
 } from '../core/src/consultas.ts';
+import { aprenderAlias } from '../core/src/contexto.ts';
 import { importarMemoria, importarObsidian, sembrar } from '../core/src/importadores.ts';
+import { revisar, revisarTodo } from '../core/src/revision.ts';
 import {
   agregarPregunta,
   comprobar,
@@ -58,6 +60,8 @@ Cuidar
   comprobar <cerebro> [repo] [--marcar]    notas que citan archivos que ya no existen
   metricas <cerebro> [--dias n]            uso real: lo leído, lo nunca leído, búsquedas sin resultado
   evaluar <cerebro>                        mide la búsqueda con el banco de preguntas
+  aprender <cerebro>                       agrega alias a partir de búsquedas sin resultado seguidas de una lectura
+  revision [cerebro]                       revisión diaria: alias, rutas, verificar, consolidar, podar y respaldo externo
   pregunta <cerebro> "<pregunta>" <id...>  agrega una pregunta al banco
   historial <cerebro> [id]                 últimos cambios
   deshacer <cerebro> [código]              revierte un cambio (el último si no se dice cuál)
@@ -252,6 +256,15 @@ async function ejecutar(argv: string[]): Promise<string> {
     }
     case 'importar':
       return importarLote(requerirCerebro(), leerJson<EntradaNota[]>(args[0], 'la lista de notas'));
+    case 'aprender': {
+      const aprendidos = await aprenderAlias(requerirCerebro());
+      return aprendidos.length
+        ? [`${aprendidos.length} alias aprendidos:`, ...aprendidos.map((a) => `- [${a.id}] ← "${a.alias}"`)].join('\n')
+        : 'Nada que aprender: ninguna búsqueda sin resultado terminó en la lectura de una sola nota.';
+    }
+    case 'revision':
+      if (!cerebro) return revisarTodo();
+      return JSON.stringify(await revisar(requerirCerebro()), null, 1);
     case 'regenerar':
       await regenerarMapa(requerirCerebro());
       return 'MAPA.md regenerado.';

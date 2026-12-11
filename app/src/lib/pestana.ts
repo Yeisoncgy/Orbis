@@ -52,7 +52,8 @@ export function usePestana(cerebro: string | undefined, pensando: boolean, porRe
 
   useEffect(() => {
     const enlace = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
-    if (!enlace || !pensando || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    // en una ventana propia (sin pestañas) no hay icono que animar: sería trabajo que nadie ve
+    if (!enlace || !pensando || matchMedia('(prefers-reduced-motion: reduce)').matches || matchMedia('(display-mode: standalone)').matches) return;
     const reposo = { href: enlace.href, type: enlace.type };
     try {
       cuadros ??= Array.from({ length: CUADROS }, (_, n) => dibujar((n / CUADROS) * Math.PI * 2));

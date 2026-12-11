@@ -65,6 +65,7 @@ function mapaPorTemas(meta: MetaCerebro, grafo: Grafo, errores: string[], uso: M
   const consolidadas = vivas.filter((n) => n.estado !== 'reciente');
   const recientes = vivas.filter((n) => n.estado === 'reciente');
   const porImportancia = (a: Nota, b: Nota) => importancia(grafo, uso, b) - importancia(grafo, uso, a) || a.titulo.localeCompare(b.titulo);
+  const compacto = presupuesto < PRESUPUESTO_MAPA / 2;
   lineas.push(
     `Índice por temas: el mapa completo pasa del presupuesto de ${presupuesto} tokens.`,
     `Abre un tema con \`mapa ${meta.nombre} <tema>\` (ej. \`${ejemploDeTema(consolidadas)}\`) o ve directo con \`buscar ${meta.nombre} <palabras>\`.`,
@@ -81,10 +82,15 @@ function mapaPorTemas(meta: MetaCerebro, grafo: Grafo, errores: string[], uso: M
       n.tags.map((t) => slug(t)).find((t) => t && (frecuencia.get(t) ?? 0) <= delTipo.length * 0.6) ?? temaDe(n);
     const temas = new Map<string, Nota[]>();
     for (const n of delTipo) temas.set(temaEnTipo(n), [...(temas.get(temaEnTipo(n)) ?? []), n]);
-    for (const [tema, notas] of [...temas].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))) {
-      const ejemplos = [...notas].sort(porImportancia).slice(0, 3).map((n) => n.id);
-      lineas.push(`- ${tipo}/${tema} · ${notas.length} ${notas.length === 1 ? 'nota' : 'notas'} · ${ejemplos.join(', ')}`);
-    }
+    const ordenados = [...temas].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]));
+    // con un presupuesto corto (el que piden los hooks, que además sugieren notas con cada mensaje) los temas van
+    // en una sola línea, sin ejemplos
+    if (compacto) lineas.push(ordenados.map(([tema, notas]) => `${tema} ${notas.length}`).join(' · '));
+    else
+      for (const [tema, notas] of ordenados) {
+        const ejemplos = [...notas].sort(porImportancia).slice(0, 3).map((n) => n.id);
+        lineas.push(`- ${tipo}/${tema} · ${notas.length} ${notas.length === 1 ? 'nota' : 'notas'} · ${ejemplos.join(', ')}`);
+      }
   }
 
   // con lo que quede de presupuesto: las notas que más se leen y más se enlazan, ya con su descripción

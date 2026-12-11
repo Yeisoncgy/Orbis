@@ -1,9 +1,11 @@
 // Quita Cerebro de Claude Code y deja la configuración como estaba. No toca los cerebros ni sus respaldos.
 //   npm run desinstalar
-// No lanza procesos: solo borra lo que instalar.mjs copió y deshace sus ediciones.
+// Borra lo que instalar.mjs copió y deshace sus ediciones; si instaló el MCP, lo quita con `claude mcp remove`.
+import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { binarioClaude } from './claude-bin.mjs';
 
 const CLAUDE = join(homedir(), '.claude');
 const DESTINO = join(CLAUDE, 'cerebro');
@@ -31,6 +33,46 @@ if (existsSync(CLAUDE_MD)) {
     writeFileSync(CLAUDE_MD, sinBloque.trimEnd() ? `${sinBloque.trimEnd()}\n` : '', 'utf8');
     paso('Quitado el bloque de Cerebro de ~/.claude/CLAUDE.md');
   }
+}
+
+if (existsSync(SETTINGS)) {
+  const settings = JSON.parse(readFileSync(SETTINGS, 'utf8'));
+  let quitados = 0;
+  for (const evento of Object.keys(settings.hooks ?? {})) {
+    settings.hooks[evento] = settings.hooks[evento]
+      .map((g) => {
+        const hooks = (g.hooks ?? []).filter((h) => !h.command?.includes('cerebro-hooks.mjs'));
+        quitados += (g.hooks ?? []).length - hooks.length;
+        return { ...g, hooks };
+      })
+      .filter((g) => g.hooks.length > 0);
+    if (settings.hooks[evento].length === 0) delete settings.hooks[evento];
+  }
+  if (quitados) {
+    if (Object.keys(settings.hooks).length === 0) delete settings.hooks;
+    writeFileSync(SETTINGS, `${JSON.stringify(settings, null, 2)}\n`, 'utf8');
+    paso(`Quitados ${quitados} hooks de Cerebro de settings.json`);
+  }
+}
+
+if (config.mcp) {
+  spawnSync(binarioClaude(), ['mcp', 'remove', '--scope', 'user', 'orbis'], { encoding: 'utf8', shell: process.platform === 'win32' });
+  const escritorio =
+    process.platform === 'win32'
+      ? join(process.env.APPDATA ?? join(homedir(), 'AppData', 'Roaming'), 'Claude', 'claude_desktop_config.json')
+      : process.platform === 'darwin'
+        ? join(homedir(), 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json')
+        : join(process.env.XDG_CONFIG_HOME ?? join(homedir(), '.config'), 'Claude', 'claude_desktop_config.json');
+  try {
+    const actual = JSON.parse(readFileSync(escritorio, 'utf8'));
+    if (actual.mcpServers?.orbis) {
+      delete actual.mcpServers.orbis;
+      writeFileSync(escritorio, `${JSON.stringify(actual, null, 2)}\n`, 'utf8');
+    }
+  } catch {
+    // sin app de escritorio
+  }
+  paso('Servidor MCP "orbis" quitado de Claude Code y de la app de escritorio');
 }
 
 if (config.memoriaApagada && existsSync(SETTINGS)) {

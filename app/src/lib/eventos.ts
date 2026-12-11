@@ -19,6 +19,7 @@ export function useActividadEnVivo(): Conexion {
       const actual = useApp.getState().cerebro;
       if (evento.accion === 'escribir' || evento.accion === 'estado') {
         void cliente.invalidateQueries({ queryKey: ['cerebros'] });
+        for (const clave of ['bitacora', 'decisiones', 'resumen', 'historial']) void cliente.invalidateQueries({ queryKey: [clave, evento.cerebro] });
       }
       if (evento.cerebro !== actual) return;
       cliente.setQueryData<EventoApi[]>(['actividad', actual], (previos = []) => [evento, ...previos].slice(0, 600));

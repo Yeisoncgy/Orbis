@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Cerebros de conocimiento en Markdown para agentes de Claude Code",
   "scripts": {
-    "build": "esbuild cli/cerebro.ts --bundle --platform=node --format=esm --target=node24 --outfile=dist/cerebro.mjs --banner:js=\"import{createRequire as __cr}from'module';const require=__cr(import.meta.url);\"",
+    "build": "esbuild cli/cerebro.ts --bundle --platform=node --format=esm --target=node24 --outfile=dist/cerebro.mjs --banner:js=\"import{createRequire as __cr}from'module';const require=__cr(import.meta.url);\" && esbuild cli/hooks.ts --bundle --platform=node --format=esm --target=node24 --outfile=dist/cerebro-hooks.mjs --banner:js=\"import{createRequire as __cr}from'module';const require=__cr(import.meta.url);\" && esbuild cli/mcp.ts --bundle --platform=node --format=esm --target=node24 --outfile=dist/cerebro-mcp.mjs --banner:js=\"import{createRequire as __cr}from'module';const require=__cr(import.meta.url);\"",
     "typecheck": "tsc --noEmit && tsc --noEmit -p app",
     "test": "node --test \"core/test/*.test.ts\" \"cli/test/*.test.ts\" \"servidor/test/*.test.ts\"",
     "cerebro": "node cli/cerebro.ts",
@@ -17,7 +17,11 @@
     "icono": "node scripts/crear-icono.ts",
     "probar:apagado": "node scripts/probar-apagado.ts",
     "abierto": "node scripts/cerebro-abierto.ts",
-    "desinstalar": "node scripts/desinstalar.mjs"
+    "desinstalar": "node scripts/desinstalar.mjs",
+    "instalar:linux": "bash scripts/instalar-linux.sh",
+    "orbis": "bash scripts/orbis.sh",
+    "instalar:mac": "bash scripts/instalar-mac.sh",
+    "orbis:mac": "bash scripts/orbis-mac.sh"
   },
   "dependencies": {
     "@fontsource-variable/figtree": "^5.3.0",

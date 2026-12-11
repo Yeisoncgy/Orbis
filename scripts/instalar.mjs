@@ -1,14 +1,22 @@
-// Conecta Cerebro a Claude Code. Idempotente. No lanza procesos: solo copia archivos y edita JSON/Markdown.
+// Conecta Cerebro a Claude Code. Idempotente. Copia archivos y edita JSON/Markdown; el único proceso que lanza es
+// `claude mcp`, y solo con --mcp.
 //   npm run instalar                              CLI en ~/.claude/cerebro, skill e instrucciones globales
 //   npm run instalar -- --raiz "D:\Cerebros"      dónde viven los cerebros (por defecto, donde ya estén)
 //   npm run instalar -- --respaldo "E:\Respaldo"  dónde va la copia diaria (lo ideal: otro disco)
 //   npm run instalar -- --apagar-memoria          además apaga la memoria propia de Claude Code
+//   npm run instalar -- --hooks                   además instala los hooks (solo donde la cuenta los permite)
+//   npm run instalar -- --sin-hooks               quita los hooks y deja solo el CLI
+//   npm run instalar -- --mcp                     además registra el servidor MCP "orbis" (Claude Code y app de escritorio)
+//   npm run instalar -- --sin-mcp                 lo quita
 // Para quitarlo todo: npm run desinstalar
-// Sin hooks ni MCP: la política corporativa (allowManagedHooksOnly) los ignora.
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+// Por defecto sin hooks ni MCP: la política corporativa (allowManagedHooksOnly) los ignora. Con --hooks (equipos
+// personales) se agregan los hooks que llaman a cerebro-hooks.mjs; la elección queda en config.json.
+import { spawnSync } from 'node:child_process';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { binarioClaude } from './claude-bin.mjs';
 
 if (Number(process.versions.node.split('.')[0]) < 24) {
   console.error(`Cerebro necesita Node.js 24 o superior y este equipo tiene la ${process.versions.node}.`);
@@ -26,9 +34,15 @@ const CLAUDE_MD = join(CLAUDE, 'CLAUDE.md');
 const INICIO = '<!-- cerebro:inicio -->';
 const FIN = '<!-- cerebro:fin -->';
 const FIRMAS_HOOKS_VIEJOS = ['recordar.mjs', 'contexto-sesion'];
+const HOOKS = join(DESTINO, 'cerebro-hooks.mjs');
+const FIRMA_HOOKS = 'cerebro-hooks.mjs';
 
 const barras = (ruta) => ruta.replace(/\\/g, '/');
 const comando = `node "${barras(CLI)}"`;
+// En el Mac, Claude abierto desde el Dock no carga el PATH de la terminal: sus hooks y su MCP no encontrarían
+// `node` a secas, así que ahí van con la ruta completa del node que corre este instalador.
+const NODO = process.platform === 'darwin' ? process.execPath : 'node';
+const nodoCitado = NODO === 'node' ? 'node' : `"${NODO}"`;
 
 function opcion(nombre) {
   const i = process.argv.indexOf(nombre);
@@ -64,6 +78,22 @@ const raizPorDefecto = join(homedir(), 'Documents', 'Cerebros');
 config.raiz = opcion('--raiz') ?? process.env.CEREBRO_RAIZ ?? config.raiz ?? raizPorDefecto;
 config.respaldo = opcion('--respaldo') ?? process.env.CEREBRO_RESPALDO ?? config.respaldo ?? join(dirname(config.raiz), 'Cerebros-respaldo');
 const RAIZ_CEREBROS = config.raiz;
+if (process.argv.includes('--hooks')) config.hooks = true;
+if (process.argv.includes('--sin-hooks')) config.hooks = false;
+const conHooks = config.hooks === true;
+const hooksCompilados = join(RAIZ_PROYECTO, 'dist', 'cerebro-hooks.mjs');
+if (process.argv.includes('--mcp')) config.mcp = true;
+if (process.argv.includes('--sin-mcp')) config.mcp = false;
+const conMcp = config.mcp === true;
+const mcpCompilado = join(RAIZ_PROYECTO, 'dist', 'cerebro-mcp.mjs');
+if (conMcp && !existsSync(mcpCompilado)) {
+  console.error('Falta dist/cerebro-mcp.mjs. Corre primero: npm run build');
+  process.exit(1);
+}
+if (conHooks && !existsSync(hooksCompilados)) {
+  console.error('Falta dist/cerebro-hooks.mjs. Corre primero: npm run build');
+  process.exit(1);
+}
 mkdirSync(RAIZ_CEREBROS, { recursive: true });
 paso(`Cerebros en ${RAIZ_CEREBROS}`);
 paso(`Respaldo diario en ${config.respaldo}`);
@@ -83,6 +113,7 @@ writeFileSync(join(dirSkill, 'SKILL.md'), skill, 'utf8');
 paso('Skill /cerebro instalada');
 
 let memoriaApagada = config.memoriaApagada === true;
+if (conHooks && !existsSync(SETTINGS)) writeFileSync(SETTINGS, '{}\n', 'utf8');
 if (existsSync(SETTINGS)) {
   const settings = JSON.parse(readFileSync(SETTINGS, 'utf8'));
   if (!existsSync(`${SETTINGS}.antes-de-cerebro`)) copyFileSync(SETTINGS, `${SETTINGS}.antes-de-cerebro`);
@@ -90,13 +121,34 @@ if (existsSync(SETTINGS)) {
   for (const evento of Object.keys(settings.hooks ?? {})) {
     settings.hooks[evento] = settings.hooks[evento]
       .map((g) => {
-        const hooks = (g.hooks ?? []).filter((h) => !FIRMAS_HOOKS_VIEJOS.some((f) => h.command?.includes(f)));
-        quitados += (g.hooks ?? []).length - hooks.length;
+        // los propios se quitan siempre y se vuelven a poner abajo si van: así no se duplican
+        const hooks = (g.hooks ?? []).filter((h) => ![...FIRMAS_HOOKS_VIEJOS, FIRMA_HOOKS].some((f) => h.command?.includes(f)));
+        quitados += (g.hooks ?? []).filter((h) => FIRMAS_HOOKS_VIEJOS.some((f) => h.command?.includes(f))).length;
         return { ...g, hooks };
       })
       .filter((g) => g.hooks.length > 0);
     if (settings.hooks[evento].length === 0) delete settings.hooks[evento];
   }
+  if (conHooks) {
+    copyFileSync(hooksCompilados, HOOKS);
+    const hook = (accion, timeout) => ({ type: 'command', command: `${nodoCitado} "${barras(HOOKS)}" ${accion}`, timeout });
+    const agregar = (evento, grupo) => {
+      settings.hooks ??= {};
+      (settings.hooks[evento] ??= []).push(grupo);
+    };
+    agregar('SessionStart', { matcher: 'startup|resume|clear|compact', hooks: [hook('inicio', 15)] });
+    agregar('UserPromptSubmit', { hooks: [hook('mensaje', 10)] });
+    agregar('PostToolUse', { matcher: 'Read|Edit|Write|MultiEdit|NotebookEdit|Bash', hooks: [hook('herramienta', 10)] });
+    agregar('PostToolUseFailure', { matcher: 'Bash', hooks: [hook('fallo', 10)] });
+    agregar('SubagentStart', { hooks: [hook('subagente', 10)] });
+    agregar('Stop', { hooks: [hook('cierre', 15)] });
+    agregar('PreCompact', { matcher: 'manual|auto', hooks: [hook('compactar', 10)] });
+    paso('Hooks instalados: mapa al iniciar, notas en cada mensaje, notas por archivo, marcas al editar, errores conocidos, subagentes, recordar guardar');
+  } else if (existsSync(HOOKS)) {
+    rmSync(HOOKS, { force: true });
+    paso('Hooks quitados (para ponerlos: npm run instalar -- --hooks)');
+  }
+  if (settings.hooks && Object.keys(settings.hooks).length === 0) delete settings.hooks;
   if (process.argv.includes('--apagar-memoria') && settings.autoMemoryEnabled !== false) {
     // se anota cómo estaba para que desinstalar lo deje igual
     config.memoriaAntes = settings.autoMemoryEnabled ?? null;
@@ -109,6 +161,44 @@ if (existsSync(SETTINGS)) {
   if (quitados) paso(`Quitados ${quitados} hooks de versiones anteriores (la política los ignora)`);
 }
 writeFileSync(CONFIG, `${JSON.stringify(config, null, 2)}\n`, 'utf8');
+
+// MCP: Claude Code lo registra con su propio comando (no se edita ~/.claude.json a mano: lo reescriben las sesiones
+// abiertas). La app de escritorio lee claude_desktop_config.json; ahí node va con ruta completa porque la app,
+// abierta desde el menú, no carga el PATH de la terminal.
+const MCP = join(DESTINO, 'cerebro-mcp.mjs');
+let claude;
+const claudeMcp = (...args) => spawnSync((claude ??= binarioClaude()), ['mcp', ...args], { encoding: 'utf8', shell: process.platform === 'win32' });
+const escritorio =
+  process.platform === 'win32'
+    ? join(process.env.APPDATA ?? join(homedir(), 'AppData', 'Roaming'), 'Claude', 'claude_desktop_config.json')
+    : process.platform === 'darwin'
+      ? join(homedir(), 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json')
+      : join(process.env.XDG_CONFIG_HOME ?? join(homedir(), '.config'), 'Claude', 'claude_desktop_config.json');
+if (conMcp) {
+  copyFileSync(mcpCompilado, MCP);
+  claudeMcp('remove', '--scope', 'user', 'orbis');
+  const r = claudeMcp('add', '--scope', 'user', 'orbis', '--', NODO, barras(MCP));
+  if (r.status === 0) paso('Servidor MCP "orbis" registrado en Claude Code (todas tus sesiones)');
+  else paso(`No se pudo registrar el MCP en Claude Code. Hazlo a mano: claude mcp add --scope user orbis -- ${nodoCitado} "${barras(MCP)}"`);
+  if (existsSync(dirname(escritorio))) {
+    const actual = leerJson(escritorio);
+    if (existsSync(escritorio) && !existsSync(`${escritorio}.antes-de-cerebro`)) copyFileSync(escritorio, `${escritorio}.antes-de-cerebro`);
+    actual.mcpServers = { ...(actual.mcpServers ?? {}), orbis: { command: process.execPath, args: [MCP] } };
+    writeFileSync(escritorio, `${JSON.stringify(actual, null, 2)}\n`, 'utf8');
+    paso('Servidor MCP "orbis" agregado a la app de escritorio de Claude (reiníciala para verlo)');
+  }
+} else if (existsSync(MCP)) {
+  claudeMcp('remove', '--scope', 'user', 'orbis');
+  if (existsSync(escritorio)) {
+    const actual = leerJson(escritorio);
+    if (actual.mcpServers?.orbis) {
+      delete actual.mcpServers.orbis;
+      writeFileSync(escritorio, `${JSON.stringify(actual, null, 2)}\n`, 'utf8');
+    }
+  }
+  rmSync(MCP, { force: true });
+  paso('Servidor MCP quitado (para ponerlo: npm run instalar -- --mcp)');
+}
 
 // El mapa del cerebro personal se importa en todas las sesiones (cómo trabaja el usuario)
 const personal = existsSync(RAIZ_CEREBROS)

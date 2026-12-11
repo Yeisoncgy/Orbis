@@ -1,7 +1,7 @@
 // De eventos sueltos a sesiones: qué hizo cada agente con el cerebro, en orden.
 import type { EventoApi } from './api.ts';
 
-export type ClasePaso = 'mapa' | 'buscar' | 'falla' | 'leer' | 'escribir' | 'estado';
+export type ClasePaso = 'mapa' | 'buscar' | 'falla' | 'leer' | 'escribir' | 'estado' | 'sugerir';
 
 export interface Paso {
   clase: ClasePaso;
@@ -41,14 +41,19 @@ function paso(e: EventoApi, titulo: (id: string) => string): Paso {
   }
   if (e.accion === 'leer') return { ...base, clase: 'leer', titulo: lista, detalle: ['leyó', costo].filter(Boolean).join(', ') };
   if (e.accion === 'escribir') return { ...base, clase: 'escribir', titulo: lista, detalle: 'queda sin revisar' };
-  return { ...base, clase: 'estado', titulo: lista, detalle: 'cambió su estado' };
+  if (e.accion === 'estado') return { ...base, clase: 'estado', titulo: lista, detalle: 'cambió su estado' };
+  // 'sugerir' y cualquier acción que llegue en el futuro: notas que Orbis le pasó al agente sin que las pidiera
+  return { ...base, clase: 'sugerir', titulo: lista || 'Orbis le pasó notas', detalle: (e.accion as string) === 'sugerir' ? 'Orbis se las sugirió' : String(e.accion) };
 }
+
+/** Lo que la persona hace desde la app no es una sesión de agente */
+export const PROYECTO_PERSONA = 'persona';
 
 /** Agrupa por sesión de Claude Code; una pausa larga dentro de la misma sesión abre otra */
 export function agrupar(eventos: EventoApi[], titulo: (id: string) => string, ahora = Date.now()): Sesion[] {
   const sesiones: Sesion[] = [];
   const abierta = new Map<string, Sesion>();
-  for (const e of [...eventos].sort((a, b) => a.ts.localeCompare(b.ts))) {
+  for (const e of [...eventos].filter((x) => x.proyecto !== PROYECTO_PERSONA).sort((a, b) => a.ts.localeCompare(b.ts))) {
     const clave = e.sesion ?? `proceso ${e.pid}`;
     const p = paso(e, titulo);
     let s = abierta.get(clave);

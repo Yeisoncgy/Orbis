@@ -40,6 +40,20 @@ interface EstadoApp {
   /** camino: las neuronas por las que se ha pasado, la actual al final */
   jalando?: { id: string; laCitan: number; citaA: number; camino: string[] };
   avisos: Aviso[];
+  /** editor abierto: una nota nueva o una existente; `fusionar` = al guardar, esa otra queda fundida en esta */
+  editando?: { id?: string; borrador?: Partial<import('./api.ts').Formulario>; fusionar?: string };
+  capturando: boolean;
+  /** vista a pantalla completa sobre el tejido */
+  vista?: 'bitacora' | 'decisiones' | 'semana';
+  /** nota cuyo historial está abierto */
+  historial?: string;
+  /** hora del último cambio hecho desde la app: su eco en vivo no se anuncia como si fuera de un agente */
+  propioHasta: number;
+  editar: (e?: EstadoApp['editando']) => void;
+  setCapturando: (v: boolean) => void;
+  abrirVista: (v?: EstadoApp['vista']) => void;
+  verHistorial: (id?: string) => void;
+  marcarPropio: () => void;
   elegirCerebro: (nombre: string) => void;
   seleccionar: (id?: string) => void;
   elegirSesion: (id?: string, desde?: number) => void;
@@ -68,13 +82,20 @@ export const useApp = create<EstadoApp>((set, get) => ({
   atajos: false,
   resaltadas: [],
   avisos: [],
+  capturando: false,
+  propioHasta: 0,
+  editar: (editando) => set({ editando, buscando: false, revisando: false, capturando: false }),
+  setCapturando: (capturando) => set({ capturando, buscando: false }),
+  abrirVista: (vista) => set({ vista, buscando: false, revisando: false }),
+  verHistorial: (historial) => set({ historial }),
+  marcarPropio: () => set({ propioHasta: Date.now() + 4000 }),
   elegirCerebro: (cerebro) => {
     try {
       localStorage.setItem(CLAVE, JSON.stringify({ cerebro }));
     } catch {
       // almacenamiento bloqueado: la preferencia vale solo esta sesión
     }
-    set({ cerebro, seleccion: undefined, sesion: undefined, momento: undefined, reproduciendo: false, soloTipo: undefined, resaltadas: [], motivoResalte: undefined, revisando: false, enVivo: true });
+    set({ cerebro, editando: undefined, vista: undefined, historial: undefined, seleccion: undefined, sesion: undefined, momento: undefined, reproduciendo: false, soloTipo: undefined, resaltadas: [], motivoResalte: undefined, revisando: false, enVivo: true });
   },
   seleccionar: (seleccion) => set({ seleccion, buscando: false, resaltadas: [], motivoResalte: undefined }),
   elegirSesion: (sesion, desde) => set({ sesion, momento: desde, reproduciendo: sesion !== undefined && desde !== undefined, enVivo: sesion === undefined, seleccion: undefined }),

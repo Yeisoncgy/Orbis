@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion';
-import { ChevronDown, CircleHelp, Hand, Search, X } from 'lucide-react';
+import { CalendarDays, CalendarRange, ChevronDown, CircleHelp, Feather, Hand, Milestone, Plus, Search, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { CerebroApi, GrafoApi, SaludApi } from '../lib/api.ts';
 import { useApp } from '../lib/estado.ts';
@@ -7,6 +7,7 @@ import type { Conexion } from '../lib/eventos.ts';
 import { hora, type Sesion } from '../lib/sesiones.ts';
 import { haceCuanto } from '../lib/tiempo.ts';
 import { COLOR_TIPO, ETIQUETA_TIPO, ORDEN_TIPOS } from '../lib/tipos.ts';
+import { ES_MAC, MOD } from '../lib/plataforma.ts';
 import { Anillo, Conteo, miles, MUELLE, SUAVE } from './comun.tsx';
 import { Marca } from './Marca.tsx';
 
@@ -57,6 +58,35 @@ function Cerebros({ cerebros, actual }: { cerebros: CerebroApi[]; actual: string
   );
 }
 
+const HERRAMIENTAS = [
+  { nombre: 'Nueva nota', tecla: 'N', Icono: Plus, hacer: () => useApp.getState().editar({}) },
+  { nombre: 'Captura rápida', tecla: 'C', Icono: Feather, hacer: () => useApp.getState().setCapturando(true) },
+  { nombre: 'Bitácora', tecla: 'B', Icono: CalendarDays, hacer: () => useApp.getState().abrirVista('bitacora') },
+  { nombre: 'Decisiones', tecla: 'D', Icono: Milestone, hacer: () => useApp.getState().abrirVista('decisiones') },
+  { nombre: 'Tu semana', tecla: 'S', Icono: CalendarRange, hacer: () => useApp.getState().abrirVista('semana') },
+];
+
+/** Escribir y ordenar: los botones de la persona, con su tecla al pasar el cursor */
+function Herramientas() {
+  const [sobre, setSobre] = useState<number>();
+  return (
+    <div className="herramientas vidrio" role="toolbar" aria-label="Escribir y ordenar" onPointerLeave={() => setSobre(undefined)}>
+      {HERRAMIENTAS.map(({ nombre, tecla, Icono, hacer }, i) => (
+        <button key={nombre} type="button" onClick={hacer} onPointerEnter={() => setSobre(i)} onFocus={() => setSobre(i)} onBlur={() => setSobre(undefined)} aria-label={`${nombre} (${tecla})`} className={i === 0 ? 'primera' : ''}>
+          <Icono size={i === 0 ? 18 : 17} strokeWidth={i === 0 ? 2.4 : 1.9} />
+          <AnimatePresence>
+            {sobre === i && (
+              <motion.span className="globo" initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -2 }} transition={{ duration: 0.14 }}>
+                {nombre} <kbd>{tecla}</kbd>
+              </motion.span>
+            )}
+          </AnimatePresence>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function Barra({ cerebros, cerebro, recientes, conexion, viva }: { cerebros: CerebroApi[]; cerebro: string; recientes: number; conexion: Conexion; viva: boolean }) {
   const { setBuscando, setRevisando, setAtajos } = useApp();
   return (
@@ -71,6 +101,7 @@ export function Barra({ cerebros, cerebro, recientes, conexion, viva }: { cerebr
         <span>Busca en {cerebro}</span>
         <kbd>/</kbd>
       </button>
+      <Herramientas />
       <span className={`senal ${conexion === 'sin-conexion' ? 'caida' : viva ? 'viva' : ''}`}>
         <i />
         {conexion === 'sin-conexion' ? 'Sin conexión' : viva ? 'Un agente está pensando' : 'En calma'}
@@ -325,14 +356,18 @@ const ATAJOS: [string, string][] = [
   ['Arrastrar una neurona', 'La sacas del tejido y salen sus notas: quién la cita y a quién cita'],
   ['Doble clic en una neurona', 'La saca sin arrastrarla; sobre una nota que ya salió, sigue el camino por ella'],
   ['↑ ↓ ← →  y  Enter', 'Con una neurona fuera: recorre sus notas y saca la señalada'],
-  ['Retroceso', 'Vuelve a la neurona anterior del camino'],
-  ['Rueda sobre las notas', 'Si no caben todas, muestra las demás'],
-  ['Arrastrar el fondo', 'Gira el tejido'],
-  ['Rueda', 'Acerca o aleja'],
+  [ES_MAC ? 'Borrar ⌫' : 'Retroceso', 'Vuelve a la neurona anterior del camino'],
+  [ES_MAC ? 'Dos dedos sobre las notas' : 'Rueda sobre las notas', 'Si no caben todas, muestra las demás'],
+  [ES_MAC ? 'Arrastrar el fondo  o  dos dedos de lado' : 'Arrastrar el fondo', 'Gira el tejido'],
+  [ES_MAC ? 'Pellizcar  o  dos dedos arriba y abajo' : 'Rueda', 'Acerca o aleja'],
   ['Clic en una neurona', 'Abre la nota y enciende sus conexiones'],
   ['Doble clic en el fondo', 'Vuelve a la vista completa'],
-  ['/  o  Ctrl K', 'Buscar'],
-  ['R', 'Revisar lo nuevo'],
+  [`/  o  ${MOD} K`, 'Buscar'],
+  ['N', `Nueva nota (en el editor, [[ enlaza y ${MOD} S guarda)`],
+  ['C', `Captura rápida: una idea en segundos, ${MOD} Enter la guarda`],
+  ['E  ·  H', 'Editar la nota abierta  ·  ver su historial'],
+  ['B  ·  D  ·  S', 'Bitácora del día  ·  decisiones en el tiempo  ·  tu semana'],
+  ['R', 'Revisar lo nuevo (A aprueba, X descarta)'],
   ['Espacio', 'Pausar o seguir en vivo'],
   ['Esc', 'Cerrar lo que esté abierto o recoger la neurona sacada'],
 ];

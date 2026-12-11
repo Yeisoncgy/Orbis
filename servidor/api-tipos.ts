@@ -1,5 +1,5 @@
 // Contrato entre el servidor local y la app visual (solo tipos)
-import type { Accion, Estado, MetaCerebro, Tipo } from '../core/src/tipos.ts';
+import type { Accion, Estado, MetaCerebro, Relacion, Tipo } from '../core/src/tipos.ts';
 
 export interface CerebroApi extends MetaCerebro {
   notas: number;
@@ -56,6 +56,8 @@ export interface NotaApi extends NodoApi {
   verificado?: string;
   validoHasta?: string;
   origen?: string;
+  relaciones?: Partial<Record<Relacion, string[]>>;
+  proyecto?: string;
 }
 
 export interface ResultadoApi {
