@@ -34,6 +34,32 @@ export function raizDe(palabra: string): string {
   return p;
 }
 
+/**
+ * Palabras de conversación: casi no salen en las notas, y por eso parecen raras y distintivas, pero no dicen de qué
+ * trata un mensaje («listo, vamos a dejar eso bien»). Al sugerir notas pesan poco; al buscar a propósito, lo normal.
+ */
+const CHARLA = new Set(
+  (
+    'vamos vaya voy van ir hacer haz hazlo hagamos haga hacen haciendo hecho quiero quiere quieres quisiera puedes puede puedo ' +
+    'pueden poder podemos podria listo lista bueno buena dale ahora luego despues entonces igual cosa cosas parte partes ver veo ' +
+    'ves vea mira mirar mire dime decir dice dijo digo dices favor porfa gracias hola super bien mejor mal necesito necesita ' +
+    'necesitamos toca tocar poner pon ponle ponga quitar quita quitarle queda quede quedar quedo dejar deja dejemos deje dejalo ' +
+    'dejemolo seguir sigue sigamos siga empezar empecemos empieza termina terminar terminado trabajar trabajo trabajando momento ' +
+    'importante tema temas forma manera tipo nuevo nueva nuevos nuevas idea ideas gente persona personas tener tengo tenemos tenga ' +
+    'tengamos dar da das doy dame usar usa uso usando saber sabe sepa creo cree claro obvio perfecto excelente genial vez veces ' +
+    'dia dias hoy manana ayer semana aca alla arriba abajo dentro fuera mucho mucha muchos muchas poco poca pocos varios varias ' +
+    'mismo misma primero primera segundo ultimo ultima siempre nunca casi tarea tareas archivo archivos carpeta ruta leer busca ' +
+    'buscar cerebro nota notas agente agentes resultado resultados entrega entregar revisa revisar texto pregunta responde ' +
+    'funcione funciona funcionar perfecto especial actualizado completo'
+  )
+    .split(' ')
+    .map((p) => raizDe(p)),
+);
+
+export function esDeCharla(termino: string): boolean {
+  return CHARLA.has(termino);
+}
+
 /** Palabras tal cual (sin raíz ni filtro): sirve para frases exactas y sugerencias */
 export function palabras(texto: string): string[] {
   return normalizar(texto.replace(/([a-z0-9])([A-Z])/g, '$1 $2'))

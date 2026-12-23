@@ -22,6 +22,27 @@ export function hoy(): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+
+/** «22 dic», o «22 dic 2025» si es de otro año */
+export function fechaCorta(fecha: string | undefined): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(fecha ?? '');
+  if (!m) return '';
+  const dia = `${Number(m[3])} ${MESES[Number(m[2]) - 1] ?? m[2]}`;
+  return m[1] === hoy().slice(0, 4) ? dia : `${dia} ${m[1]}`;
+}
+
+/**
+ * Id de una nota nueva. Los agentes ponen títulos muy largos y el id se repite en cada búsqueda, en cada mapa y en cada
+ * enlace: se corta en una palabra completa.
+ */
+export function idDeTitulo(titulo: string, maximo = 56): string {
+  const largo = slug(titulo);
+  if (largo.length <= maximo) return largo;
+  const corte = largo.lastIndexOf('-', maximo);
+  return corte > maximo * 0.6 ? largo.slice(0, corte) : largo.slice(0, maximo).replace(/-+$/g, '');
+}
+
 // [[destino]], [[destino|alias]], [[destino#seccion]]
 export function extraerEnlaces(contenido: string): string[] {
   const vistos = new Set<string>();

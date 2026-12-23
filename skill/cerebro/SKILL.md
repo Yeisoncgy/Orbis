@@ -1,55 +1,53 @@
 ---
 name: cerebro
-description: Memoria de trabajo entre sesiones (cerebros en Markdown). Úsala al empezar una tarea en un proyecto con cerebro, antes de decidir algo que quizá ya se decidió, cuando el usuario diga "recuerda", "guarda esto", "qué sabemos de", "consolida", "siembra" o "crea un cerebro", y antes de terminar una sesión en la que se decidió o se descubrió algo.
+description: La memoria entre sesiones (Orbis). Úsala cuando el usuario diga "recuerda", "guarda esto", "qué sabemos de", "consolida", "siembra" o "crea un cerebro", y para cuidar los cerebros o usarlos desde Bash. Para buscar, leer y guardar notas bastan las herramientas mcp__orbis__buscar, leer, escribir y editar.
 ---
 
 # Cerebro
 
-Un cerebro es la memoria de un proyecto: notas cortas en Markdown, enlazadas, que sobreviven a la sesión. Todo pasa por este CLI, desde la herramienta **Bash**:
+Un cerebro es la memoria de un proyecto: notas cortas en Markdown, enlazadas, que sobreviven a la sesión. El de cada proyecto es el de la línea `Cerebro: <nombre>` de su `CLAUDE.md`; el personal guarda cómo trabaja el usuario y vale en todos.
+
+Se usa con las herramientas `mcp__orbis__*`. Lo mismo desde Bash, y ahí están además las órdenes de mantenimiento:
 
 ```bash
-node "{{CEREBRO}}" <comando> <cerebro> ...
+{{CEREBRO}} <orden> <cerebro> ...
 ```
 
-El cerebro del proyecto es el de la línea `Cerebro: <nombre>` de su `CLAUDE.md`. El marcado `(personal)` en `listar` guarda cómo trabaja el usuario. Sin argumentos, el CLI imprime todos los comandos.
+Sin argumentos imprime todas las órdenes.
 
-## Leer: antes de explorar el repositorio
+## Leer
 
-1. **Ubícate con el mapa.** Si el `CLAUDE.md` lo importa ya lo tienes; si no, `mapa <cerebro>`. Cuando el mapa es un índice por temas, abre el tema con `mapa <cerebro> <tema>`.
-2. **Busca con las palabras de la tarea:** `buscar <cerebro> <palabras>`. Admite `"frase exacta"`, `--tipo`, `--tag`, `--desde` y `--todos` (todos los cerebros). Termina cuando tengas los ids que vas a usar o un «Sin resultados».
-3. **Abre solo lo necesario.** `leer <cerebro> <id> --breve` da la ficha y las secciones; `leer <cerebro> <id>` la nota completa; `--seccion "título"` una sola parte. `vecinos <cerebro> <id>` muestra qué la rodea.
+- `buscar` con las palabras de la tarea. Admite `"frase exacta"`, `tipo`, `desde` y `todos` (todos los cerebros). Con `abrir: 1` trae completa la mejor.
+- `leer` por el id entre corchetes. Una nota muy larga llega hasta donde cabe y dice cómo pedir el resto (`desde`, `seccion`).
+- `mapa` muestra lo que importa ahora y los temas; `mapa <cerebro> <tipo>/<tema>` abre uno.
 
-Cuánto fiarse de una nota lo dice su cabecera:
+Una nota vale mientras no haya un motivo para dudar, y si lo hay lo dice arriba, en una línea que empieza por «Ojo»: un archivo que cita cambió después, venció, otra la reemplaza o dice lo contrario. Si dos se contradicen, lo decide el usuario. Si una nota no coincide con el código, vale el código, y la nota se corrige en ese momento.
 
-| Dice | Qué hacer |
-|---|---|
-| `SIN REVISAR` | La escribió un agente y nadie la consolidó. Contrástala con el repositorio antes de actuar. |
-| `VENCIDA` o `POR REVISAR` | Confirma que sigue siendo cierta. Si cambió, corrígela. |
-| `Reemplazada por` o `Fusionada en` | Lee esa otra. |
-| `En conflicto con` | Muéstrale las dos versiones al usuario; decide él. |
+Si una búsqueda no encuentra algo que sí está, un `alias` con esas palabras (`editar`) hace que la próxima lo encuentre.
 
-El repositorio manda: si una nota contradice el código, gana el código y la nota se corrige en ese momento.
+## Guardar
 
-**Sin resultados:** prueba otra forma de decirlo o las palabras parecidas que sugiere el CLI, y luego `--todos`. Si aparece por otro camino, agrégale a esa nota un `alias` con las palabras que usaste: así la próxima búsqueda la encuentra.
+Va al cerebro lo que otra sesión necesitaría y no puede sacar del repositorio:
 
-## Guardar: lo que una sesión futura necesitaría
-
-Entra al cerebro lo que no se puede sacar del repositorio:
-
-- una **decisión y su porqué**, con las alternativas descartadas;
-- algo **no obvio que costó descubrir**: una trampa, una causa raíz, un límite;
-- una **preferencia o corrección del usuario** sobre cómo trabajar (va al cerebro personal);
+- una **decisión y su porqué**, con lo que se descartó;
+- algo **que costó descubrir**: una trampa, una causa, un límite;
+- una **preferencia o corrección del usuario** (si vale en cualquier proyecto, al personal);
 - **en qué quedó** un trabajo que se va a retomar.
 
-Lo que el código, la documentación versionada o `git log` ya dicen se queda donde está. Los secretos nunca entran: el CLI rechaza claves, tokens y contraseñas; escribe dónde viven («en `.env.local`»).
+Lo que el código, la documentación o `git log` ya dicen se queda donde está. Los secretos no entran: se escribe dónde viven («en `.env.local`»).
 
-Pasos:
-
-1. `buscar` el tema. Si ya hay una nota, **actualízala**: léela completa y vuelve a escribirla con `id: <id>` y el contenido entero que debe quedar.
-2. Si no existe, escríbela:
+**Si ya hay una nota del tema, `editar`:** reemplaza un texto exacto, suma algo al final o a una sección, o corrige la descripción, sin volver a escribirla.
 
 ```bash
-node "{{CEREBRO}}" escribir mi-proyecto <<'NOTA'
+{{CEREBRO}} editar mi-proyecto cache-de-consultas --seccion "Pendiente" <<'NOTA'
+- Falta medirlo con cien usuarios.
+NOTA
+```
+
+**Si no la hay, `escribir`:** una idea por nota.
+
+```bash
+{{CEREBRO}} escribir mi-proyecto <<'NOTA'
 ---
 titulo: Caché de consultas con vencimiento corto
 tipo: decision
@@ -57,47 +55,35 @@ descripcion: Las consultas se guardan 10 minutos; antes no vencían y servían d
 tags: [rendimiento]
 fuente: [src/cache.ts]
 ---
-Qué se decidió y **por qué**. Enlaza lo relacionado: [[servicio-de-consultas]].
+Qué se decidió y **por qué**. Lo relacionado se enlaza: [[servicio-de-consultas]].
 NOTA
 ```
 
-3. **Atiende la respuesta del CLI** hasta que quede sin avisos: enlaces que no existen (corrígelos), «sin conexiones» (enlaza una de las candidatas), «se parece a» (léelas: si dicen lo mismo, fusiona; si dicen lo contrario, pregúntale al usuario).
-
-Campos:
-
 | Campo | Para qué |
 |---|---|
-| `titulo`, `tipo`, `descripcion` | Obligatorios. La descripción es la única línea que se ve en el mapa: una frase de hasta 140 caracteres que permita decidir si abrir la nota. |
-| `tags` | La primera es el tema por el que se agrupa en el mapa. |
+| `titulo` | Corto y concreto: de él sale el id, que se repite en cada búsqueda y en cada enlace. |
+| `tipo` | `decision`, `convencion` (cómo se trabaja), `modulo` (una parte del sistema), `estado` (en qué va), `contexto`, `glosario`, `persona`. |
+| `descripcion` | Una frase de hasta 140 letras que diga lo esencial. Es lo que se ve al buscar y en el mapa. |
+| `tags` | La primera es el tema por el que se agrupa. |
 | `alias` | Otras palabras con las que alguien la buscaría. |
-| `fuente` | Archivo, commit o conversación de donde sale. |
-| `valido_hasta` | Fecha (AAAA-MM-DD) tras la cual hay que confirmarla. Úsalo en todo lo que caduca. |
-| `reemplaza`, `depende_de`, `contradice` | Listas de ids. |
+| `fuente` | Archivos de los que habla: si cambian después, se avisa al leerla. |
+| `valido_hasta` | AAAA-MM-DD, en lo que caduca. |
+| `reemplaza`, `contradice`, `depende_de` | Listas de ids. |
+| `id` y `version` | Solo para reemplazar entera una que ya existe. La `version` sale al leerla; si otra sesión la cambió entre tanto, se unen los dos cambios. |
 
-Tipos: `contexto` (qué es y para quién), `decision`, `convencion` (cómo se trabaja), `modulo` (una parte del sistema), `estado` (en qué va), `glosario`, `persona`.
+La nota con id `reglas-duras` es especial: es la de las reglas que el usuario dio para siempre. Llega completa a cada sesión y a cada ayudante, así que ahí va solo lo que él pidió, en frases cortas y con su porqué.
 
-Una idea por nota. Si tiene dos temas, son dos notas enlazadas.
+## Cuidar los cerebros
 
-## Antes de terminar la sesión
-
-Si en la sesión se decidió o se descubrió algo, corre `cerrar <cerebro>`: lista qué revisar y acepta varias notas de una vez, separadas por una línea `===`. Quedan como recientes hasta que alguien las consolide. Si no hubo nada que valga la pena, no se guarda nada.
-
-## Cuidar el cerebro (cuando el usuario lo pida)
-
-| El usuario pide | Comando | Qué sigue |
+| El usuario pide | Orden | Qué sigue |
 |---|---|---|
-| consolidar | `consolidar <cerebro>` | Propone qué hacer con cada reciente. Aplica con `estado` y `escribir`; termina con cuántas quedaron consolidadas, fusionadas y por decidir. |
-| limpiar, podar | `podar <cerebro>` | Informe de lo que sobra. Retira con `estado <cerebro> obsoleta <id...>` solo lo que el usuario apruebe. |
-| revisar si está al día | `comprobar <cerebro> <repo> --marcar` | Marca las notas que citan archivos que ya no existen. |
-| salud | `verificar <cerebro>` | Enlaces rotos, sin revisar, vencidas y costo del mapa. |
-| si sirve | `metricas <cerebro>` y `evaluar <cerebro>` | Uso real y calidad de la búsqueda. |
-| crear un cerebro | `crear <nombre> "<descripción>" --repo <ruta>` | Agrega `Cerebro: <nombre>` al `CLAUDE.md` del proyecto. |
-| sembrar | `sembrar <cerebro> <repo>` | Muestra qué crearía; con `--aplicar` lo escribe. Después reescribe las notas de resumen guardando el porqué. |
-| traer de Obsidian o de la memoria de Claude Code | `importar-obsidian`, `importar-memoria` | Igual: vista previa, luego `--aplicar`. |
+| consolidar, poner al día | `consolidar <cerebro>` | Dice qué juntar y qué decidir: notas repetidas, contradictorias, reemplazadas y vencidas. Lo repetido se junta con `editar` y se retira con `estado <cerebro> obsoleta <id> --fusionada-en <id>`; si son distintas, `estado <cerebro> consolidada <id>`. Lo que se contradice se le muestra al usuario. |
+| limpiar, podar | `podar <cerebro>` | Informe de lo que sobra. Se retira solo lo que el usuario apruebe. |
+| si está al día con el código | `comprobar <cerebro>` | Notas que citan archivos que ya no existen. |
+| salud, si sirve | `verificar`, `metricas`, `evaluar` | Enlaces rotos y vencidas; uso real; calidad de la búsqueda. |
+| cómo está Orbis | `motor` | Si el motor responde, cuánto tarda y sus últimos errores. |
+| crear un cerebro | `crear <nombre> "<descripción>" --repo <ruta>` | Se agrega `Cerebro: <nombre>` al `CLAUDE.md` del proyecto. |
+| sembrar, traer de Obsidian o de la memoria de Claude Code | `sembrar`, `importar-obsidian`, `importar-memoria` | Vista previa; con `--aplicar` se escribe. |
 | deshacer | `historial <cerebro>` y `deshacer <cerebro> [código]` | Revierte un cambio sin borrar historia. |
 
-Las notas se cambian solo con el CLI: valida, enlaza, respalda y deja historial.
-
-## Subagentes
-
-Un subagente no ve esta skill. Al delegar, pásale los ids que necesita y la línea de comando completa para leerlos; lo que descubra lo guardas tú al recibir su informe.
+Las notas se cambian con estas órdenes y no a mano: validan, enlazan, respaldan y dejan historial.

@@ -7,7 +7,7 @@ import { useApp } from '../lib/estado.ts';
 import { MOD } from '../lib/plataforma.ts';
 import { MUELLE } from './comun.tsx';
 
-/** Una idea en dos segundos: se escribe, Ctrl+Enter, y queda sin revisar para ordenarla después */
+/** Una idea en dos segundos: se escribe, Ctrl+Enter, y queda para ordenarla después */
 export function Captura({ cerebros, cerebro }: { cerebros: CerebroApi[]; cerebro: string }) {
   const { capturando, setCapturando } = useApp();
   const cerrar = () => {
@@ -37,7 +37,7 @@ function Tarjeta({ cerebros, cerebro, cerrar }: { cerebros: CerebroApi[]; cerebr
       marcarPropio();
       const r = await api.capturar(destino, texto);
       for (const clave of ['grafo', 'revisar', 'cerebros', 'bitacora', 'resumen']) void cliente.invalidateQueries({ queryKey: [clave] });
-      avisar(`Guardada en ${destino}, sin revisar`);
+      avisar(`Guardada en ${destino}`);
       cerrar();
       if (destino === cerebro && r.id) setTimeout(() => seleccionar(r.id), 500);
     } catch (e) {
@@ -84,7 +84,7 @@ function Tarjeta({ cerebros, cerebro, cerrar }: { cerebros: CerebroApi[]; cerebr
         />
         {error && <p className="error-c">{error}</p>}
         <div className="captura-pie">
-          <span>{primera ? <>Se guardará como «{primera.length > 60 ? `${primera.slice(0, 60)}…` : primera}»</> : 'Queda sin revisar: la ordenas después en «Revisar lo nuevo».'}</span>
+          <span>{primera ? <>Se guardará como «{primera.length > 60 ? `${primera.slice(0, 60)}…` : primera}»</> : 'La ordenas después en «Revisar lo nuevo».'}</span>
           <button type="button" className="boton fuerte" disabled={!texto.trim() || guardando} onClick={() => void guardar()}>
             {guardando ? <LoaderCircle size={15} className="gira-e" /> : <CornerDownLeft size={15} />}
             Guardar <kbd>{MOD} ↵</kbd>

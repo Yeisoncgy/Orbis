@@ -3,7 +3,8 @@ import type { Accion, Estado, MetaCerebro, Relacion, Tipo } from '../core/src/ti
 
 export interface CerebroApi extends MetaCerebro {
   notas: number;
-  recientes: number;
+  /** asuntos que pide decidir: notas que se contradicen, repetidas, reemplazadas que siguen vivas, vencidas */
+  porDecidir: number;
 }
 
 export interface NodoApi {
@@ -20,8 +21,6 @@ export interface NodoApi {
   ultimaLectura?: string;
   /** primera etiqueta: el tema dentro de su tipo */
   tema?: string;
-  /** motivo por el que hay que revisarla (cita algo que ya no existe) */
-  revisar?: string;
   vencida?: boolean;
 }
 
@@ -58,6 +57,10 @@ export interface NotaApi extends NodoApi {
   origen?: string;
   relaciones?: Partial<Record<Relacion, string[]>>;
   proyecto?: string;
+  /** huella de lo que se leyó: al guardar, si otra sesión la cambió entre tanto se unen los dos */
+  version?: string;
+  /** motivos concretos para dudar de ella, si los hay */
+  dudas: string[];
 }
 
 export interface ResultadoApi {
@@ -81,8 +84,9 @@ export interface EventoApi {
   tokens?: number;
 }
 
-/** Una nota sin revisar, junto a las consolidadas que más se le parecen */
+/** Un asunto por decidir: la nota y, si es entre dos, la otra */
 export interface RevisionApi extends VecinoApi {
+  motivo: 'repetida' | 'choque' | 'reemplazada' | 'vencida';
   descripcion: string;
   origen?: string;
   actualizado: string;
@@ -94,9 +98,7 @@ export interface SaludApi {
   mapaTokens: number;
   presupuesto: number;
   vivas: number;
-  consolidadas: number;
-  recientes: number;
-  porComprobar: number;
+  porDecidir: number;
   leidas: number;
   retiradas: number;
   /** lo que los agentes buscaron y no encontraron, de lo más reciente a lo más viejo */

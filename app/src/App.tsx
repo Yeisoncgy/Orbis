@@ -137,7 +137,7 @@ export function App() {
     return () => removeEventListener('keydown', tecla);
   }, []);
 
-  usePestana(cerebro, !!sesiones.at(-1)?.viva, (grafo?.nodos ?? []).filter((n) => n.estado === 'reciente').length);
+  usePestana(cerebro, !!sesiones.at(-1)?.viva, cerebros?.find((c) => c.nombre === cerebro)?.porDecidir ?? 0);
 
   if (error) {
     return (
@@ -151,7 +151,7 @@ export function App() {
     return (
       <main className="aviso-central">
         <h1>Aún no hay cerebros</h1>
-        <p>Crea el primero desde una sesión de Claude Code con «/cerebro nuevo».</p>
+        <p>Crea el primero desde una sesión de Claude Code con «/cerebro crear».</p>
       </main>
     );
   }
@@ -163,13 +163,13 @@ export function App() {
     );
   }
 
-  const recientes = grafo.nodos.filter((n) => n.estado === 'reciente').length;
+  const porDecidir = cerebros.find((c) => c.nombre === cerebro)?.porDecidir ?? 0;
   return (
     <>
       <div className="agua" aria-hidden="true" />
       <Tejido grafo={grafo} hilo={hilo} panelAncho={seleccion ? 440 : 372} />
       <div className="grano" aria-hidden="true" />
-      <Barra cerebros={cerebros} cerebro={cerebro} recientes={recientes} conexion={conexion} viva={!!sesiones.at(-1)?.viva} />
+      <Barra cerebros={cerebros} cerebro={cerebro} porDecidir={porDecidir} conexion={conexion} viva={!!sesiones.at(-1)?.viva} />
       <div className={`izquierda${jalando ? ' aparte' : ''}`}>
         <Titular cerebro={cerebro} sesion={mostrada} />
         <Vitales salud={salud} grafo={grafo} />

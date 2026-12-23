@@ -1,12 +1,14 @@
 // Lo que hace de un cerebro una memoria fiable: encontrar, no gastar de más, no guardar basura y no envejecer en silencio.
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { before, test } from 'node:test';
 
 process.env.CEREBRO_RAIZ = mkdtempSync(join(tmpdir(), 'cerebro-memoria-'));
 process.env.CEREBRO_RESPALDO = mkdtempSync(join(tmpdir(), 'cerebro-respaldo-'));
+delete process.env.CLAUDECODE;
+delete process.env.CLAUDE_CODE_SESSION_ID;
 
 const { conBloqueo, crearCerebro, leerUso, raizRespaldos, rotarActividad, rutaCerebro } = await import('../src/almacen.ts');
 const { abrir, buscar, cambiarEstado, cerrar, escribir, importarLote, leer, mapa, vecinos } = await import('../src/consultas.ts');
@@ -63,6 +65,18 @@ test('la búsqueda ordena por relevancia, no por apariciones de una subcadena', 
   assert.match(await buscar('tienda', '"cada martes"'), /Sin resultados/);
 });
 
+test('quien escribe el título de una nota la encuentra de primera, aunque otras se lean y se enlacen más', async () => {
+  await crearCerebro('correos', 'Cerebro para probar el orden');
+  const relleno = Array.from({ length: 14 }, (_, i) => nota(`Pendiente ${i} de la entrega`, 'estado', `Entrega ${i}: el correo que falta y el cobro`, `El correo de la entrega ${i} y su cobro. Entrega, entrega, entrega. Ver [[Paquete de entrega]].`));
+  await importarLote('correos', [
+    ...relleno,
+    nota('Paquete de entrega', 'decision', 'Qué se le entrega al cliente, con su correo y su cobro', 'Entrega, correo y cobro: todo lo de la entrega, el correo y el cobro del cliente.'),
+    nota('Correo de entrega y cobro', 'contexto', 'Borrador viejo del mensaje final', 'Lo que decía el mensaje, que nunca se llegó a mandar.'),
+  ]);
+  for (let i = 0; i < 12; i++) await leer('correos', ['paquete-de-entrega']);
+  assert.match(await buscar('correos', 'correo de entrega y cobro'), /^- \[correo-de-entrega-y-cobro\]/);
+});
+
 test('los filtros acotan y una búsqueda vacía dice qué hacer', async () => {
   assert.doesNotMatch(await buscar('tienda', 'descuento vendedor', { tipo: 'convencion' }), /\[descuento-comercial\]/);
   assert.match(await buscar('tienda', 'publicar pruebas', { tag: 'operacion' }), /\[integracion-continua\]/);
@@ -97,7 +111,7 @@ test('una lectura breve no cuenta como uso; una completa sí', async () => {
   assert.equal((await leerUso('tienda')).get('respaldo-semanal')?.lecturas, antes + 1);
 });
 
-test('el mapa respeta su presupuesto: si no cabe, es un índice por temas', async () => {
+test('el mapa respeta su presupuesto: si no cabe, va lo que importa ahora y los temas', async () => {
   await crearCerebro('grande', 'Cerebro con muchas notas');
   await importarLote(
     'grande',
@@ -108,15 +122,15 @@ test('el mapa respeta su presupuesto: si no cabe, es un índice por temas', asyn
     ),
   );
   const raizMapa = await mapa('grande');
-  assert.match(raizMapa, /Índice por temas/);
-  assert.match(raizMapa, /- modulo\/precios · \d+ notas/);
+  assert.match(raizMapa, /## Lo que importa ahora/);
+  assert.match(raizMapa, /- modulo \(80\): .*precios 40/);
   assert.ok(raizMapa.length / 3.5 <= 3000, `el mapa raíz pasa del presupuesto: ${Math.round(raizMapa.length / 3.5)}`);
   const tema = await mapa('grande', 'decision/geometria');
   assert.match(tema, /\[nota-numero-0-sobre-geometria\]/);
   assert.doesNotMatch(tema, /sobre-precios\]/);
   await assert.rejects(() => mapa('grande', 'no-hay'), /Temas que sí existen/);
   // el mapa guardado para CLAUDE.md es el raíz, no el del tema
-  assert.match(readFileSync(join(rutaCerebro('grande'), 'MAPA.md'), 'utf8'), /Índice por temas/);
+  assert.match(readFileSync(join(rutaCerebro('grande'), 'MAPA.md'), 'utf8'), /## Temas/);
 });
 
 test('no guarda secretos, descripciones eternas ni notas vacías', async () => {
@@ -136,7 +150,7 @@ test('regla de admisión: una idea, una nota', async () => {
   // el mismo título sin `id` no sobrescribe lo que ya había
   await assert.rejects(
     () => escribir('tienda', { titulo: 'Despliegue en Vercel', tipo: 'convencion', descripcion: 'Otra vez lo mismo', contenido: 'Se publica desde main, como ya se dijo.' }),
-    /ya existe \[despliegue-en-vercel\].*agrega `id: despliegue-en-vercel`/s,
+    /ya existe \[despliegue-en-vercel\].*`editar` \(id: despliegue-en-vercel\)/s,
   );
   assert.match(await leer('tienda', ['despliegue-en-vercel']), /Las migraciones van antes/);
   // casi el mismo título tampoco entra como nota nueva
@@ -150,8 +164,8 @@ test('regla de admisión: una idea, una nota', async () => {
     descripcion: 'Cómo se publica una versión en producción desde main',
     contenido: 'Se publica desde main cuando las pruebas pasan; las migraciones van antes de la web.',
   });
-  assert.match(r, /Se parece a: .*despliegue-en-vercel/);
-  assert.match(r, /contradice/);
+  assert.match(r, /Se parece a \[despliegue-en-vercel\] \(Cómo se publica/);
+  assert.match(r, /lo decide el usuario/);
   // con --forzar entra aunque el título sea casi el mismo
   assert.match(await escribir('tienda', { titulo: 'Despliegue en Vercel', id: 'despliegue-en-vercel-2', tipo: 'convencion', descripcion: 'Variante para previews', contenido: 'Los previews se publican en cada rama, sin migraciones.', forzar: true }), /Creada/);
 });
@@ -171,27 +185,37 @@ test('una nota guarda de dónde sale, quién la escribió y hasta cuándo vale',
   assert.ok(n.origen === 'agente' || n.origen === 'persona');
   assert.ok(n.verificado);
   const lectura = await leer('tienda', ['promocion-de-fin-de-ano']);
-  assert.match(lectura, /VENCIDA desde 2020-12-31/);
-  assert.match(lectura, /SIN REVISAR/);
+  assert.match(lectura, /Ojo: Valía hasta el 31 dic 2020/);
+  assert.doesNotMatch(lectura, /sin revisar|contrást/i);
   assert.match(lectura, /Fuente: docs\/promos\.md/);
   assert.match(lectura, /Depende de: descuento-comercial/);
-  assert.match(await mapa('tienda'), /\[promocion-de-fin-de-ano\].*\(reciente, vencida\)/);
+  assert.match(await mapa('tienda'), /\[promocion-de-fin-de-ano\].*\(valía hasta el 31 dic 2020\)/);
   assert.match(await verificar('tienda'), /Vencidas \(1\): promocion-de-fin-de-ano/);
 });
 
-test('consolidar propone, y consolidar una nota la deja verificada', async () => {
+test('consolidar solo trae lo que pide una decisión', async () => {
+  await escribir('tienda', nota('Horario de atención de la tienda', 'convencion', 'La tienda atiende de lunes a sábado', 'Se atiende de lunes a sábado de 9 a 6.', { estado: 'reciente' }));
+  await escribir('tienda', nota('Horario de la tienda', 'convencion', 'La tienda atiende de lunes a viernes', 'Se atiende de lunes a viernes de 9 a 6.', { estado: 'reciente', forzar: true }));
   const propuesta = await consolidar('tienda');
-  assert.match(propuesta, /\[publicar-en-produccion-desde-main\]/);
-  assert.match(propuesta, /Se parece a: .*despliegue-en-vercel/);
-  assert.match(propuesta, /venció el 2020-12-31/);
-  await cambiarEstado('tienda', ['acceso-al-panel'], 'consolidada');
-  assert.doesNotMatch(await leer('tienda', ['acceso-al-panel']), /SIN REVISAR/);
+  assert.match(propuesta, /## Parecen la misma idea \(1\)/);
+  // las dos de «Despliegue en Vercel» no salen: la persona confirmó la primera
+  assert.doesNotMatch(propuesta, /despliegue-en-vercel/);
+  assert.match(propuesta, /\[horario-de-atencion-de-la-tienda\]/);
+  assert.match(propuesta, /## Vencidas \(1\)[\s\S]*promocion-de-fin-de-ano/);
+  // una nota de un agente que no choca con nada no es un pendiente
+  assert.doesNotMatch(propuesta, /acceso-al-panel/);
+  // decir que son distintas también lo resuelve
+  await cambiarEstado('tienda', ['horario-de-atencion-de-la-tienda'], 'consolidada');
+  assert.doesNotMatch(await consolidar('tienda'), /horario/);
+  // y confirmar una vencida le quita la fecha
+  await cambiarEstado('tienda', ['promocion-de-fin-de-ano'], 'consolidada');
+  assert.match(await consolidar('tienda'), /Nada que juntar ni que decidir/);
 });
 
 test('reemplaza y contradice se ven al leer', async () => {
   await escribir('tienda', nota('Despliegue con contenedores', 'convencion', 'Desde 2027 se publica con contenedores', 'Se publica con contenedores; ya no se usa la plataforma anterior.', { relaciones: { reemplaza: ['despliegue-en-vercel'], contradice: ['integracion-continua'] } }));
-  assert.match(await leer('tienda', ['despliegue-en-vercel']), /Reemplazada por: despliegue-con-contenedores/);
-  assert.match(await leer('tienda', ['integracion-continua']), /En conflicto con: despliegue-con-contenedores/);
+  assert.match(await leer('tienda', ['despliegue-en-vercel']), /Ojo: La reemplaza \[despliegue-con-contenedores\]/);
+  assert.match(await leer('tienda', ['integracion-continua']), /Ojo: Dice lo contrario que \[despliegue-con-contenedores\].*lo decide el usuario/);
   assert.match(await verificar('tienda'), /Contradicciones sin resolver: despliegue-con-contenedores ↔ integracion-continua/);
 });
 
@@ -208,23 +232,56 @@ test('renombrar reescribe los enlaces y deja el título viejo como alias', async
   await assert.rejects(() => renombrar('tienda', 'respaldo-semanal', 'Descuento comercial'), /Ya existe/);
 });
 
-test('comprobar marca las notas que citan archivos que ya no existen', async () => {
+test('una nota se pone en duda al leerla, y solo si lo que cita cambió después', async () => {
   const repo = mkdtempSync(join(tmpdir(), 'cerebro-repo-'));
   mkdirSync(join(repo, 'apps', 'web', 'src'), { recursive: true });
-  writeFileSync(join(repo, 'apps', 'web', 'src', 'precio.ts'), 'export {}');
+  const archivo = join(repo, 'apps', 'web', 'src', 'precio.ts');
+  writeFileSync(archivo, 'export {}');
+  const ayer = new Date(Date.now() - 86400000);
+  utimesSync(archivo, ayer, ayer);
   await escribir('tienda', nota('Cálculo del precio', 'modulo', 'Dónde vive el cálculo', 'El cálculo está en `src/precio.ts` y antes estaba en `src/viejo/costos.ts`.', { fuente: ['apps/web/src/precio.ts'] }));
-  const informe = await comprobar('tienda', repo, true);
+  const informe = await comprobar('tienda', repo);
   assert.match(informe, /\[calculo-del-precio\] ya no existen: src\/viejo\/costos\.ts/);
   assert.doesNotMatch(informe, /src\/precio\.ts,/);
-  assert.match(await leer('tienda', ['calculo-del-precio']), /POR REVISAR: cita rutas que ya no existen/);
-  // corregida la nota, la marca se va; y el repo queda recordado
-  await escribir('tienda', nota('Cálculo del precio', 'modulo', 'Dónde vive el cálculo', 'El cálculo está en `src/precio.ts`, junto a sus pruebas.', { id: 'calculo-del-precio' }));
-  assert.doesNotMatch(await comprobar('tienda', undefined, true), /calculo-del-precio/);
-  assert.doesNotMatch(await leer('tienda', ['calculo-del-precio']), /POR REVISAR/);
+  // comprobar es un informe: no escribe en la nota
+  assert.doesNotMatch(readFileSync(join(rutaCerebro('tienda'), 'notas', 'calculo-del-precio.md'), 'utf8'), /revisar:/);
+  assert.doesNotMatch(await leer('tienda', ['calculo-del-precio']), /Ojo/, 'el archivo es anterior a la nota');
+  const manana = new Date(Date.now() + 3600000);
+  utimesSync(archivo, manana, manana);
+  assert.match(await leer('tienda', ['calculo-del-precio']), /Ojo: Cambió después de esta nota: `apps\/web\/src\/precio\.ts`/);
+});
+
+test('un id se corta en una palabra, y un enlace cortado a mano sigue llegando', async () => {
+  const titulo = 'La barra flotante del carrito se recoge al bajar la página y celebra las metas de la promoción de fin de temporada';
+  const r = await escribir('tienda', nota(titulo, 'modulo', 'Cómo se comporta la barra del carrito', 'Se recoge al bajar y vuelve al subir, para no tapar el producto.'));
+  const id = /\[([a-z0-9-]+)\]/.exec(r)?.[1] as string;
+  assert.ok(id.length <= 56 && 'la-barra-flotante-del-carrito-se-recoge-al-bajar-la-pagina-y-celebra'.startsWith(id), id);
+  await escribir('tienda', nota('Carrito en el celular', 'modulo', 'El carrito en pantallas angostas', `Igual que en [[${titulo}]] y en [[la-barra-flotante-del-carrito-se-reco]].`));
+  assert.equal((await abrir('tienda')).grafo.rotos.get('carrito-en-el-celular'), undefined);
+});
+
+test('una nota muy larga llega hasta donde cabe y dice qué secciones faltan', async () => {
+  const larga = Array.from({ length: 12 }, (_, i) => `## Parte ${i + 1}\n${`Texto de la parte ${i + 1} con su explicación. `.repeat(80)}`).join('\n\n');
+  await escribir('tienda', nota('Manual completo del proveedor', 'contexto', 'Todo lo que pide el proveedor, parte por parte', larga));
+  const lectura = await leer('tienda', ['manual-completo-del-proveedor']);
+  assert.ok(lectura.length < 26000, String(lectura.length));
+  assert.match(lectura, /## Parte 1\n/);
+  const sigue = /\[la nota sigue: van (\d+) de \d+ letras\. El resto se pide con `desde: \1`, o con `seccion`: .*Parte 12\]/.exec(lectura);
+  assert.ok(sigue, lectura.slice(-300));
+  const resto = await leer('tienda', ['manual-completo-del-proveedor'], { desde: Number(sigue[1]) });
+  assert.match(resto, /## Parte 12\n/);
+  assert.doesNotMatch(resto, /## Parte 1\n/);
+  assert.match(await leer('tienda', ['manual-completo-del-proveedor'], { seccion: 'Parte 12' }), /Texto de la parte 12/);
+});
+
+test('buscar puede traer completa la mejor, para no tener que pedirla aparte', async () => {
+  const r = await buscar('tienda', 'copia de seguridad', { abrir: 1 });
+  assert.match(r, /^- \[respaldo-semanal\] Copia de la base/);
+  assert.match(r, /# Respaldo semanal \[respaldo-semanal\][\s\S]*se guarda 90 días/);
 });
 
 test('cerrar guía sin texto y guarda varias notas con texto', async () => {
-  assert.match(await cerrar('tienda', ''), /guarda SOLO lo que una sesión futura necesitaría/);
+  assert.match(await cerrar('tienda', ''), /lo que no se puede sacar del repositorio/);
   const r = await cerrar(
     'tienda',
     [
@@ -232,9 +289,13 @@ test('cerrar guía sin texto y guarda varias notas con texto', async () => {
       '---\ntitulo: Sin tipo\ndescripcion: le falta el tipo\n---\nEsta no entra porque no dice de qué tipo es.',
     ].join('\n===\n'),
   );
-  assert.match(r, /Creada \[el-pago-falla-con-tarjetas-de-prueba-vencidas\] en tienda \(reciente\)/);
+  assert.match(r, /Creada \[el-pago-falla-con-tarjetas-de-prueba-vencidas\] en tienda/);
   assert.match(r, /Nota 2 no guardada: Falta "tipo"/);
   assert.match(r, /1 de 2 notas guardadas/);
+  // dos que se enlazan entre sí en el mismo envío no son enlaces rotos; el que de verdad falta se dice una vez
+  const par = (a: string, b: string) => `---\ntitulo: ${a}\ntipo: decision\ndescripcion: Una de un par de notas\n---\nVa de la mano con [[${b}]] y con [[una-que-no-hay]].`;
+  const lote = await cerrar('tienda', [par('Primera del par', 'Segunda del par'), par('Segunda del par', 'Primera del par')].join('\n===\n'));
+  assert.equal(lote.match(/Enlaces que no llevan a ninguna nota: una-que-no-hay\./g)?.length, 1, lote);
 });
 
 test('el banco de preguntas mide la búsqueda y las métricas muestran lo que no se encontró', async () => {
@@ -250,7 +311,7 @@ test('el banco de preguntas mide la búsqueda y las métricas muestran lo que no
   assert.match(uso, /Búsquedas sin resultado/);
   assert.match(uso, /"zzzqqq"/);
   assert.match(uso, /Notas leídas alguna vez: \d+ de \d+/);
-  assert.match(await podar('tienda', 1), /Vencidas \(1\)/);
+  assert.match(await podar('tienda', 1), /Parecen la misma idea|Largas/);
 });
 
 test('historial y deshacer devuelven una nota a como estaba', async () => {
@@ -314,7 +375,7 @@ test('busca en todos los cerebros y enlaza de uno a otro', async () => {
   assert.match(todos, /\[personal:commits-en-espanol\]/);
   const r = await escribir('tienda', nota('Cómo se hacen los commits aquí', 'convencion', 'Sigue la regla personal de commits', 'Igual que en [[personal:commits-en-espanol]] y además [[personal:no-existe]].'));
   assert.match(r, /\[\[personal:no-existe\]\] apunta a una nota que no existe en personal/);
-  assert.doesNotMatch(r, /Enlaces que no existen/);
+  assert.doesNotMatch(r, /Enlaces que no llevan/);
   assert.match(await leer('tienda', ['personal:commits-en-espanol']), /# Commits en español/);
   assert.match(await verificar('tienda'), /\[\[personal:no-existe\]\] no existe en personal/);
 });

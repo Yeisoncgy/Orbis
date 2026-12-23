@@ -1,6 +1,6 @@
-// Cuidar un cerebro: comprobarlo, medirlo, consolidarlo, podarlo y deshacer. Nada de aquí borra una nota.
+// Cuidar un cerebro: comprobarlo, medirlo, juntar lo repetido, podarlo y deshacer. Nada de aquí borra una nota.
 import { existsSync } from 'node:fs';
-import { readdir, readFile, writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import {
   ARCHIVO_PREGUNTAS,
@@ -19,13 +19,15 @@ import {
   revertirGit,
   rutaCerebro,
 } from './almacen.ts';
-import { buscarEnGrafo, parecidoDeTitulo } from './busqueda.ts';
+import { buscarEnGrafo, comun, parecidoDeTitulo } from './busqueda.ts';
+import { rutasCitadas, rutasDelRepo } from './confianza.ts';
 import { abrir, regenerarMapa } from './consultas.ts';
 import { enlaceExterno, indiceDeNotas, resolverEnlace } from './grafo.ts';
 import { usoDeSugerencias } from './contexto.ts';
 import { PRESUPUESTO_MAPA, textoMapa } from './mapa.ts';
-import { ErrorNota, hoy, slug, tokensDe, vencida } from './nota.ts';
+import { ErrorNota, fechaCorta, hoy, slug, tokensDe, vencida } from './nota.ts';
 import { DESCRIPCION_RECOMENDADA, NOTA_LARGA_TOKENS, pareceCodigo } from './reglas.ts';
+import { terminos } from './texto.ts';
 import { RELACIONES, type Grafo, type Nota } from './tipos.ts';
 
 const lista = (ids: string[], tope = 40): string => (ids.length > tope ? `${ids.slice(0, tope).join(', ')} … y ${ids.length - tope} más` : ids.join(', '));
@@ -51,8 +53,9 @@ export async function verificar(nombre: string): Promise<string> {
     `${nombre}: ${todas.length} notas, ${grafo.aristas.filter((a) => a.clase === 'enlace').length} enlaces`,
     `Por tipo: ${[...porTipo].map(([t, c]) => `${t} ${c}`).join(', ')}`,
   ];
-  const colgadas = grafo.aristas.filter((a) => a.clase === 'hub').map((a) => a.origen);
-  if (colgadas.length) lineas.push(`Sin conexiones (colgadas del hub): ${lista(colgadas)}`);
+  if (meta.repo && !existsSync(meta.repo)) {
+    lineas.push(`La carpeta del proyecto ya no existe (${meta.repo}): se corrige con \`ajustar ${nombre} --repo <ruta>\`, o sola cuando un agente abra una sesión en el proyecto.`);
+  }
   for (const [id, rotos] of grafo.rotos) lineas.push(`Enlaces rotos en ${id}: ${rotos.join(', ')}`);
   for (const [id, externos] of grafo.externos) {
     for (const ext of externos) {
@@ -62,12 +65,8 @@ export async function verificar(nombre: string): Promise<string> {
   }
   for (const e of errores) lineas.push(`Error: ${e}`);
 
-  const recientes = vivas.filter((n) => n.estado === 'reciente').map((n) => n.id);
-  if (recientes.length) lineas.push(`Sin revisar (${recientes.length}): ${lista(recientes)}. Revísalas con \`consolidar ${nombre}\`.`);
   const vencidas = vivas.filter((n) => vencida(n)).map((n) => n.id);
   if (vencidas.length) lineas.push(`Vencidas (${vencidas.length}): ${lista(vencidas)}`);
-  const dudosas = vivas.filter((n) => n.revisar).map((n) => n.id);
-  if (dudosas.length) lineas.push(`Marcadas para revisar (${dudosas.length}): ${lista(dudosas)}`);
   const choques = grafo.aristas.filter((a) => a.relacion === 'contradice').map((a) => `${a.origen} ↔ ${a.destino}`);
   if (choques.length) lineas.push(`Contradicciones sin resolver: ${choques.join('; ')}`);
   const largas = vivas.filter((n) => n.descripcion.length > DESCRIPCION_RECOMENDADA).length;
@@ -85,59 +84,12 @@ export async function verificar(nombre: string): Promise<string> {
 
 /* ── Comprobar contra el repositorio ────────────────────────────────── */
 
-const SALTAR = new Set(['node_modules', '.git', 'dist', 'build', '.next', '.vercel', '.turbo', 'coverage', '__pycache__', '.venv']);
-const TOPE_ARCHIVOS = 60000;
-
-async function rutasDelRepo(raizRepo: string): Promise<Set<string>> {
-  const rutas = new Set<string>();
-  const pila = [''];
-  while (pila.length && rutas.size < TOPE_ARCHIVOS) {
-    const rel = pila.pop() as string;
-    let entradas;
-    try {
-      entradas = await readdir(join(raizRepo, rel), { withFileTypes: true });
-    } catch {
-      continue;
-    }
-    for (const e of entradas) {
-      if (SALTAR.has(e.name)) continue;
-      const hija = rel ? `${rel}/${e.name}` : e.name;
-      rutas.add(hija);
-      if (e.isDirectory()) pila.push(hija);
-    }
-  }
-  return rutas;
-}
-
-/** Rutas de archivo que una nota cita: su `fuente` y lo que escribe entre comillas invertidas con forma de ruta */
-export function rutasCitadas(nota: Nota): string[] {
-  const citadas = new Set<string>();
-  // parecen rutas pero no lo son: tipos MIME, direcciones web sin https, paquetes de npm, eventos con puntos
-  const esRuta = (t: string) => {
-    if (!/^[\w.-]+(\/[\w@.()[\] -]+)+$/.test(t) || /[*<>{}$]|\.\.\.|node_modules/.test(t)) return false;
-    const primero = t.split('/')[0];
-    if (/^(image|application|text|audio|video|font|multipart)$/.test(primero)) return false;
-    if (primero === '.' || primero === '..' || (primero.includes('.') && !primero.startsWith('.'))) return false;
-    if (primero === '.git' || t.endsWith('/.git')) return false;
-    // sin extensión solo cuenta si tiene pinta de carpeta: tres tramos o más y ninguno de una o dos letras (`v/vt/vn`)
-    return /\.[a-z0-9]{1,5}$/i.test(t) || (t.split('/').length >= 3 && t.split('/').every((tramo) => tramo.length > 2));
-  };
-  for (const f of nota.fuente ?? []) if (esRuta(f.trim())) citadas.add(f.trim().replace(/\/$/, ''));
-  for (const m of nota.contenido.matchAll(/`([^`\n]+)`/g)) {
-    const t = m[1].trim().replace(/[:#].*$/, '').replace(/\/$/, '');
-    if (esRuta(t)) citadas.add(t);
-  }
-  return [...citadas];
-}
-
-const MOTIVO_RUTAS = 'cita rutas que ya no existen en el repositorio';
-
 /**
- * Una nota que cita un archivo que ya no existe probablemente describe algo que cambió. Se comprueba contra la
- * carpeta del proyecto: una ruta vale si coincide con el final de alguna ruta real (las notas las escriben relativas
- * a distintas subcarpetas). Con `marcar`, la duda queda escrita en la nota y sale en el mapa y al leerla.
+ * Qué notas citan archivos que ya no existen. Se compara contra la carpeta del proyecto: una ruta vale si coincide con
+ * el final de alguna ruta real (las notas las escriben relativas a distintas subcarpetas). Es un informe: a quien lee
+ * una nota se le dice en ese momento lo que haya cambiado (`confianza.ts`).
  */
-export async function comprobar(nombre: string, repo?: string, marcar = false): Promise<string> {
+export async function comprobar(nombre: string, repo?: string): Promise<string> {
   const meta = await leerMeta(nombre);
   const carpeta = repo ? resolve(repo) : meta.repo;
   if (!carpeta) {
@@ -147,105 +99,106 @@ export async function comprobar(nombre: string, repo?: string, marcar = false): 
   if (repo && meta.repo !== carpeta) await guardarMeta({ ...meta, repo: carpeta });
 
   const reales = await rutasDelRepo(carpeta);
-  const existe = (ruta: string): boolean => {
-    if (reales.has(ruta)) return true;
-    const cola = `/${ruta}`;
-    for (const r of reales) if (r.endsWith(cola)) return true;
-    return false;
-  };
-
-  return conBloqueo(nombre, async () => {
-    const { grafo } = await abrir(nombre);
-    const lineas: string[] = [];
-    const cambiadas: string[] = [];
-    let revisadas = 0;
-    let citas = 0;
-    for (const nota of grafo.notas.values()) {
-      if (nota.estado === 'obsoleta') continue;
-      const citadas = rutasCitadas(nota);
-      if (citadas.length === 0) continue;
-      revisadas++;
-      citas += citadas.length;
-      const faltan = citadas.filter((r) => !existe(r));
-      if (faltan.length) lineas.push(`- [${nota.id}] ya no existen: ${faltan.slice(0, 6).join(', ')}${faltan.length > 6 ? ` … y ${faltan.length - 6} más` : ''}`);
-      if (!marcar) continue;
-      const motivo = faltan.length ? `${MOTIVO_RUTAS}: ${faltan.slice(0, 4).join(', ')}` : undefined;
-      const previo = nota.revisar?.startsWith(MOTIVO_RUTAS) ? nota.revisar : undefined;
-      if (motivo !== previo && (motivo || previo)) {
-        await guardarNota(nombre, { ...nota, revisar: motivo ?? undefined });
-        cambiadas.push(nota.id);
-      }
-    }
-    if (cambiadas.length) {
-      await commit(nombre, `cerebro: comprueba ${cambiadas.length} notas contra el repositorio`);
-      await regenerarMapa(nombre);
-    }
-    const cabecera = `${nombre} contra ${carpeta}: ${revisadas} notas citan ${citas} rutas; ${lineas.length} notas citan algo que ya no existe.`;
-    const pie = marcar
-      ? `Marcadas o desmarcadas: ${cambiadas.length}. Al corregir una nota (o consolidarla) la marca se quita.`
-      : lineas.length
-        ? 'Con --marcar la duda queda escrita en cada nota y se ve en el mapa y al leerla.'
-        : '';
-    return [cabecera, ...lineas, pie].filter(Boolean).join('\n');
-  });
+  // todos los finales posibles de cada ruta real: así cada cita se busca de una y no contra miles
+  const finales = new Set<string>();
+  for (const r of reales) for (let i = -1; (i = r.indexOf('/', i + 1)) >= 0; ) finales.add(r.slice(i + 1));
+  const { grafo } = await abrir(nombre);
+  const lineas: string[] = [];
+  let revisadas = 0;
+  let citas = 0;
+  for (const nota of grafo.notas.values()) {
+    if (nota.estado === 'obsoleta') continue;
+    const citadas = rutasCitadas(nota);
+    if (citadas.length === 0) continue;
+    revisadas++;
+    citas += citadas.length;
+    const faltan = citadas.filter((r) => !reales.has(r) && !finales.has(r));
+    if (faltan.length) lineas.push(`- [${nota.id}] ya no existen: ${faltan.slice(0, 6).join(', ')}${faltan.length > 6 ? ` … y ${faltan.length - 6} más` : ''}`);
+  }
+  return [`${nombre} contra ${carpeta}: ${revisadas} notas citan ${citas} rutas; ${lineas.length} notas citan algo que ya no existe.`, ...lineas].join('\n');
 }
 
-/* ── Consolidar ─────────────────────────────────────────────────────── */
+/* ── Juntar lo repetido ─────────────────────────────────────────────── */
 
-/** Notas consolidadas que más se parecen a una (para revisarla junto a ellas) */
+/** Notas que más se parecen a una (para verlas juntas) */
 export function parecidasA(grafo: Grafo, nota: Nota): { id: string; cuanto: number }[] {
   const resultados = buscarEnGrafo(grafo, `${nota.titulo} ${nota.descripcion}`, { estricta: true, sinonimos: false }, 6);
   const propio = resultados.find((r) => r.id === nota.id)?.puntaje ?? resultados[0]?.puntaje ?? 1;
   return resultados
-    .filter((r) => r.id !== nota.id && grafo.notas.get(r.id)?.estado === 'consolidada')
+    .filter((r) => r.id !== nota.id)
     .map((r) => ({ id: r.id, cuanto: Math.max(r.puntaje / propio, parecidoDeTitulo(nota.titulo, r.titulo)) }))
     .filter((p) => p.cuanto >= 0.35)
     .slice(0, 3);
 }
 
+export interface Pendiente {
+  id: string;
+  /** la otra nota, si el asunto es entre dos */
+  otra?: string;
+  motivo: 'repetida' | 'choque' | 'reemplazada' | 'vencida';
+}
+
+const pendientesVistos = new WeakMap<Grafo, { dia: string; pendientes: Pendiente[] }>();
+
+/** Lo que de verdad pide una decisión: dos notas que dicen lo mismo o lo contrario, una reemplazada que sigue viva, una vencida */
+export function pendientesDe(grafo: Grafo): Pendiente[] {
+  const visto = pendientesVistos.get(grafo);
+  if (visto?.dia === hoy()) return visto.pendientes;
+  const pendientes = buscarPendientes(grafo);
+  pendientesVistos.set(grafo, { dia: hoy(), pendientes });
+  return pendientes;
+}
+
+function buscarPendientes(grafo: Grafo): Pendiente[] {
+  const vivas = [...grafo.notas.values()].filter((n) => n.estado !== 'obsoleta');
+  const p: Pendiente[] = [];
+  // si alguien la confirmó cuando la otra ya existía, ya decidió que se quedan las dos
+  const decidida = (n: Nota, otra: Nota) => n.estado === 'consolidada' && (n.verificado ?? '') >= otra.creado;
+  for (const a of grafo.aristas) {
+    const viva = (id: string) => grafo.notas.get(id) && grafo.notas.get(id)?.estado !== 'obsoleta';
+    if (a.relacion === 'contradice' && viva(a.origen) && viva(a.destino)) p.push({ id: a.origen, otra: a.destino, motivo: 'choque' });
+    const nueva = grafo.notas.get(a.origen);
+    const vieja = grafo.notas.get(a.destino);
+    if (a.relacion === 'reemplaza' && viva(a.destino) && nueva && vieja && !decidida(vieja, nueva)) p.push({ id: a.destino, otra: a.origen, motivo: 'reemplazada' });
+  }
+  for (const n of vivas) if (vencida(n)) p.push({ id: n.id, motivo: 'vencida' });
+  const bolsas = vivas.map((n) => ({ n, titulo: new Set(terminos(n.titulo)), descripcion: new Set(terminos(n.descripcion)) }));
+  for (let i = 0; i < bolsas.length; i++) {
+    for (let j = i + 1; j < bolsas.length; j++) {
+      const t = comun(bolsas[i].titulo, bolsas[j].titulo);
+      if (t < 0.45) continue;
+      if (parecidoDeTitulo(bolsas[i].n.titulo, bolsas[j].n.titulo) < 0.45) continue; // «versión 1.2» y «versión 1.3» no son la misma
+      // una serie («lo que vio el revisor de pago», «…de portada») comparte título y no idea: lo dice la descripción
+      if (t >= 0.95 || comun(bolsas[i].descripcion, bolsas[j].descripcion) >= (t >= 0.75 ? 0.25 : 0.4)) {
+        const [vieja, nueva] = [bolsas[i].n, bolsas[j].n].sort((a, b) => a.actualizado.localeCompare(b.actualizado));
+        if (!decidida(vieja, nueva)) p.push({ id: vieja.id, otra: nueva.id, motivo: 'repetida' });
+      }
+    }
+  }
+  return p;
+}
+
 /**
- * Propone qué hacer con cada nota reciente (fusionar, dejar o resolver un choque) y qué notas viejas ya no valen.
- * No cambia nada: decide el agente con el usuario y aplica con `estado` y `escribir`.
+ * Lo que hay que juntar o decidir en un cerebro. No cambia nada: lo aplica un agente con `editar` y `estado`, y lo que
+ * se contradice lo decide el usuario.
  */
 export async function consolidar(nombre: string): Promise<string> {
   const { grafo } = await abrir(nombre);
-  const vivas = [...grafo.notas.values()].filter((n) => n.estado !== 'obsoleta');
-  const recientes = vivas.filter((n) => n.estado === 'reciente').sort((a, b) => a.actualizado.localeCompare(b.actualizado));
-  const lineas = [`# Consolidar ${nombre}: ${recientes.length} notas sin revisar`];
-
-  for (const nota of recientes) {
-    const parecidas = parecidasA(grafo, nota);
-    lineas.push('', `[${nota.id}] «${nota.titulo}» · ${nota.tipo} · ${nota.origen ?? 'origen desconocido'} · ${nota.actualizado}`);
-    if (nota.revisar) lineas.push(`  Ojo: ${nota.revisar}`);
-    if (parecidas.length === 0) {
-      lineas.push('  No se parece a ninguna consolidada.', `  Si es cierta y útil: estado ${nombre} consolidada ${nota.id}`);
-      continue;
-    }
-    lineas.push(`  Se parece a: ${parecidas.map((p) => `${p.id} (${Math.round(p.cuanto * 100)} %)`).join(', ')}`);
-    lineas.push(
-      `  Léelas juntas: leer ${nombre} ${nota.id} ${parecidas.map((p) => p.id).join(' ')}`,
-      `  · Si dice lo mismo: integra lo nuevo en la otra (escribir con su id) y luego: estado ${nombre} obsoleta ${nota.id} --fusionada-en ${parecidas[0].id}`,
-      '  · Si dice lo contrario: no elijas tú. Muéstrale las dos versiones al usuario.',
-      `  · Si es otra idea: estado ${nombre} consolidada ${nota.id}`,
-    );
-  }
-
-  const viejas: string[] = [];
-  for (const n of vivas) {
-    if (vencida(n)) viejas.push(`- [${n.id}] venció el ${n.validoHasta}`);
-    else if (n.revisar) viejas.push(`- [${n.id}] ${n.revisar}`);
-  }
-  for (const a of grafo.aristas) {
-    if (a.relacion === 'reemplaza' && grafo.notas.get(a.destino)?.estado !== 'obsoleta') viejas.push(`- [${a.destino}] la reemplaza ${a.origen}`);
-  }
-  if (viejas.length) {
-    lineas.push('', '## Candidatas a obsoleta o a corregir', ...viejas, `Para retirar una: estado ${nombre} obsoleta <id>`);
-  }
-  const choques = grafo.aristas.filter((a) => a.relacion === 'contradice');
-  if (choques.length) {
-    lineas.push('', '## Contradicciones abiertas (decide el usuario)', ...choques.map((a) => `- ${a.origen} contradice a ${a.destino}`));
-  }
-  if (recientes.length === 0 && viejas.length === 0 && choques.length === 0) lineas.push('', 'Nada que consolidar: el cerebro está al día.');
+  const p = pendientesDe(grafo);
+  if (!p.length) return `# Consolidar ${nombre}\nNada que juntar ni que decidir.`;
+  const describe = (id: string) => `[${id}] ${grafo.notas.get(id)?.descripcion ?? ''} (${fechaCorta(grafo.notas.get(id)?.actualizado)})`;
+  const lineas = [`# Consolidar ${nombre}: ${p.length} asuntos`];
+  const grupo = (motivo: Pendiente['motivo'], titulo: string, que: string) => {
+    const g = p.filter((x) => x.motivo === motivo);
+    if (!g.length) return;
+    lineas.push('', `## ${titulo} (${g.length})`, que);
+    for (const x of g.slice(0, 25)) lineas.push(`- ${describe(x.id)}${x.otra ? `\n  y ${describe(x.otra)}` : ''}`);
+    if (g.length > 25) lineas.push(`… y ${g.length - 25} más.`);
+  };
+  grupo('choque', 'Se contradicen', 'Cuál vale lo decide el usuario. La otra se retira con `estado obsoleta`.');
+  grupo('repetida', 'Parecen la misma idea', 'Si lo son: lo que falte se pasa a la más nueva con `editar`, y la otra se retira con `estado obsoleta` y `fusionada_en`.');
+  grupo('reemplazada', 'Otra las reemplaza y siguen vivas', 'Se retiran con `estado obsoleta`.');
+  grupo('vencida', 'Vencidas', 'Si siguen siendo ciertas se les cambia `valido_hasta`; si no, se retiran.');
   return lineas.join('\n');
 }
 
@@ -267,7 +220,6 @@ export async function podar(nombre: string, dias = 120): Promise<string> {
     `Si ya no sirven: estado ${nombre} obsoleta <id...>. Obsoleta se oculta del mapa y de la búsqueda, pero no se borra.`,
   );
   grupo('Vencidas', vivas.filter((n) => vencida(n)).map((n) => n.id), 'Confirma si siguen siendo ciertas: reescríbelas o márcalas obsoletas.');
-  grupo('Marcadas para revisar', vivas.filter((n) => n.revisar).map((n) => n.id), 'Corrígelas contra el repositorio o márcalas obsoletas.');
   grupo(
     'Casi todo código o rutas',
     vivas.filter((n) => pareceCodigo(n.contenido)).map((n) => n.id),
@@ -278,20 +230,9 @@ export async function podar(nombre: string, dias = 120): Promise<string> {
     vivas.filter((n) => tokensDe(n.contenido) > NOTA_LARGA_TOKENS).map((n) => `${n.id} (~${tokensDe(n.contenido)})`),
     'Pártelas en notas de una sola idea: así se lee solo lo que hace falta.',
   );
-  grupo(
-    'Sin conexiones',
-    grafo.aristas.filter((a) => a.clase === 'hub').map((a) => a.origen),
-    'Enlázalas con [[id]] a lo relacionado o revisa si sobran.',
-  );
 
-  const pares: string[] = [];
-  const consolidadas = vivas.filter((n) => n.estado === 'consolidada');
-  for (let i = 0; i < consolidadas.length; i++) {
-    for (let j = i + 1; j < consolidadas.length; j++) {
-      if (parecidoDeTitulo(consolidadas[i].titulo, consolidadas[j].titulo) >= 0.7) pares.push(`${consolidadas[i].id} ≈ ${consolidadas[j].id}`);
-    }
-  }
-  if (pares.length) lineas.push('', `## Títulos casi iguales (${pares.length})`, pares.slice(0, 30).join('\n'), 'Si son la misma idea, fusiónalas.');
+  const pares = pendientesDe(grafo).filter((p) => p.motivo === 'repetida').map((p) => `${p.id} ≈ ${p.otra}`);
+  if (pares.length) lineas.push('', `## Parecen la misma idea (${pares.length})`, pares.slice(0, 30).join('\n'), 'Si lo son, se juntan en una.');
   if (lineas.length === 1) lineas.push('', 'Nada que podar.');
   return lineas.join('\n');
 }

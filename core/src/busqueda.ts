@@ -1,6 +1,7 @@
 // Búsqueda por relevancia (BM25 por campos) con apoyo del grafo. Todo local y sin dependencias.
 import { normalizar } from './nota.ts';
-import { distancia, palabras, raizDe, terminos } from './texto.ts';
+import { enIngles } from './ingles.ts';
+import { distancia, esDeCharla, palabras, raizDe, terminos } from './texto.ts';
 import type { Grafo, Nota, Tipo, Uso } from './tipos.ts';
 
 /** Lo que pesa cada campo: una palabra en el título dice más que la misma palabra en el cuerpo */
@@ -36,6 +37,27 @@ export function bolsaDe(nota: Nota): Bolsa {
   return bolsa;
 }
 
+/**
+ * Cuánto sube una nota si la consulta es su título (1 = el doble). Medido con 682 notas buscadas por su propio título:
+ * sin premio sale de primera el 88 %; con este, el 98 %, y el banco de preguntas no empeora.
+ */
+const PREMIO_TITULO = 0.8;
+const titulos = new WeakMap<Nota, Map<string, Set<string>>>();
+
+function tituloEn(nota: Nota, titulo: string): Set<string> {
+  const vistos = titulos.get(nota) ?? titulos.set(nota, new Map()).get(nota) as Map<string, Set<string>>;
+  let t = vistos.get(titulo);
+  if (!t) vistos.set(titulo, (t = new Set(terminos(titulo))));
+  return t;
+}
+
+/** Qué parte de las palabras de dos conjuntos comparten (0 a 1) */
+export function comun(a: Set<string>, b: Set<string>): number {
+  let c = 0;
+  for (const t of a) if (b.has(t)) c++;
+  return a.size + b.size ? c / (a.size + b.size - c) : 0;
+}
+
 /** El índice en caché trae las bolsas ya calculadas */
 export function recordarBolsa(nota: Nota, bolsa: Bolsa): void {
   bolsas.set(nota, bolsa);
@@ -51,6 +73,8 @@ export interface Filtros {
   estricta?: boolean;
   /** false = sin el diccionario de sinónimos (para medir cuánto aporta) */
   sinonimos?: boolean;
+  /** lo que llega es un mensaje, no una búsqueda: las palabras de charla pesan poco */
+  mensaje?: boolean;
 }
 
 export interface Resultado {
@@ -60,12 +84,29 @@ export interface Resultado {
   descripcion: string;
   puntaje: number;
   fragmento: string;
+  /** fecha de la última actualización */
+  actualizado: string;
+  /** palabras distintivas de la consulta que están en su título, alias, descripción o etiquetas */
+  fuertes: number;
 }
 
 interface Estadisticas {
   n: number;
   largoMedio: number;
   df: Map<string, number>;
+}
+
+const estadisticasDe = new WeakMap<Grafo, { vivas: Nota[]; est: Estadisticas }>();
+
+/** Las notas que se buscan y su vocabulario: se calcula una vez por grafo (el motor usa el mismo hasta que algo cambia) */
+function vocabularioDe(grafo: Grafo): { vivas: Nota[]; est: Estadisticas } {
+  let v = estadisticasDe.get(grafo);
+  if (!v) {
+    const vivas = [...grafo.notas.values()].filter((n) => n.estado !== 'obsoleta');
+    v = { vivas, est: estadisticas(vivas) };
+    estadisticasDe.set(grafo, v);
+  }
+  return v;
 }
 
 function estadisticas(notas: Nota[]): Estadisticas {
@@ -141,36 +182,44 @@ interface Consulta {
   pesos: Map<string, number>;
   /** términos escritos por quien busca: cuentan para «cuántas palabras de la consulta aparecen» */
   propios: string[];
+  /** si escribió en inglés: cada término y cómo se dice en español. Para que cuente basta con uno */
+  dichas: Map<string, string[]>;
   frases: string[];
 }
 
-function prepararConsulta(texto: string, est: Estadisticas, estricta: boolean, conSinonimos: boolean): Consulta {
+function prepararConsulta(texto: string, est: Estadisticas, estricta: boolean, conSinonimos: boolean, esMensaje = false): Consulta {
   const frases = [...texto.matchAll(/"([^"]+)"/g)].map((m) => normalizar(m[1]).replace(/\s+/g, ' ').trim()).filter(Boolean);
-  const propios = [...new Set(terminos(texto.replace(/"/g, ' ')))];
-  const pesos = new Map<string, number>(propios.map((t) => [t, 1]));
+  const ingles = conSinonimos ? enIngles(texto.replace(/"/g, ' '), (t) => est.df.has(t)) : undefined;
+  const dichas = ingles?.dichas ?? new Map<string, string[]>();
+  const propios = ingles ? [...dichas.keys()] : [...new Set(terminos(texto.replace(/"/g, ' ')))];
+  const pesoDe = (t: string): number => (esMensaje && (ingles ? ingles.charla.has(t) : esDeCharla(t)) ? 0.2 : 1);
+  // una palabra en inglés que sale en alguna nota sale por casualidad, si en español se dice de otra forma
+  const pesos = new Map<string, number>(propios.map((t) => [t, pesoDe(t) * (dichas.get(t)?.length && !ingles?.iguales.has(t) ? 0.4 : 1)]));
   const sumar = (t: string, peso: number) => {
     if (!pesos.has(t) || (pesos.get(t) ?? 0) < peso) pesos.set(t, peso);
   };
 
+  for (const [t, formas] of dichas) formas.forEach((f, i) => sumar(f, pesoDe(t) * (i === 0 ? 1 : 0.8)));
+
   // sinónimos: de una palabra y de dos seguidas («copia de seguridad»)
-  const crudas = terminos(texto.replace(/"/g, ' '));
+  const crudas = ingles ? propios : terminos(texto.replace(/"/g, ' '));
   const candidatas = [...crudas, ...crudas.slice(0, -1).map((t, i) => `${t} ${crudas[i + 1]}`)];
   for (const c of conSinonimos ? candidatas : []) {
     for (const forma of SINONIMOS.get(c) ?? []) for (const t of terminos(forma)) if (!propios.includes(t)) sumar(t, 0.6);
   }
-  if (estricta) return { pesos, propios, frases };
+  if (estricta) return { pesos, propios, dichas, frases };
 
   // una palabra que no existe en el cerebro: se prueba con las que más se le parecen (erratas, otra conjugación)
   const vocabulario = [...est.df.keys()];
   for (const t of propios) {
-    if (est.df.has(t) || t.length < 5) continue;
+    if (est.df.has(t) || t.length < 5 || dichas.get(t)?.length) continue;
     const parecidas = vocabulario
       .filter((v) => v.length >= 4 && (v.startsWith(t.slice(0, 5)) || distancia(v, t, 2) <= (t.length > 7 ? 2 : 1)))
       .slice(0, 4);
     for (const v of parecidas) sumar(v, 0.5);
   }
 
-  return { pesos, propios, frases };
+  return { pesos, propios, dichas, frases };
 }
 
 function fragmento(contenido: string, raices: string[]): string {
@@ -199,9 +248,12 @@ function pasaFiltros(nota: Nota, f: Filtros): boolean {
  * palabras escritas aparecen, (3) el grafo: una nota muy enlazada, muy leída o vecina de otro buen resultado sube.
  */
 export function buscarEnGrafo(grafo: Grafo, texto: string, filtros: Filtros = {}, limite = 8, uso?: Map<string, Uso>): Resultado[] {
-  const vivas = [...grafo.notas.values()].filter((n) => n.estado !== 'obsoleta' || filtros.estado === 'obsoleta');
-  const est = estadisticas(vivas);
-  const consulta = prepararConsulta(texto, est, filtros.estricta === true, filtros.sinonimos !== false);
+  let { vivas, est } = vocabularioDe(grafo);
+  if (filtros.estado === 'obsoleta') {
+    vivas = [...grafo.notas.values()];
+    est = estadisticas(vivas);
+  }
+  const consulta = prepararConsulta(texto, est, filtros.estricta === true, filtros.sinonimos !== false, filtros.mensaje === true);
   if (consulta.pesos.size === 0 && consulta.frases.length === 0) return [];
 
   const base = new Map<string, number>();
@@ -219,16 +271,26 @@ export function buscarEnGrafo(grafo: Grafo, texto: string, filtros: Filtros = {}
       puntaje += peso * idf(est, t) * ((f * (K1 + 1)) / (f + K1 * (1 - B + (B * largo) / est.largoMedio)));
     }
     if (puntaje <= 0) continue;
-    const presentes = consulta.propios.filter((t) => t in tf).length;
+    const presentes = consulta.propios.filter((t) => t in tf || consulta.dichas.get(t)?.some((f) => f in tf)).length;
     const cobertura = consulta.propios.length ? presentes / consulta.propios.length : 1;
     base.set(nota.id, puntaje * (0.4 + 0.6 * cobertura));
   }
 
+  // una nota que otra reemplaza sigue saliendo, pero después de la vigente
+  const reemplazadas = new Set(grafo.aristas.filter((x) => x.relacion === 'reemplaza').map((x) => x.destino));
+  // quien escribe el título (o casi) busca esa nota: que no la pasen otras más leídas o más enlazadas
+  const buscados = new Set(consulta.propios.map((t) => consulta.dichas.get(t)?.[0] ?? t).filter((t) => (consulta.pesos.get(t) ?? 0) >= 1));
+  const esElTitulo = (nota: Nota): number => {
+    // al comparar una nota con las demás se busca con su propio título: el premio la alejaría de sus parecidas
+    if (filtros.estricta) return 1;
+    const mejor = Math.max(...[nota.titulo, nota.id.replace(/-/g, ' '), ...(nota.alias ?? [])].map((t) => comun(buscados, tituloEn(nota, t))));
+    return mejor >= 0.5 ? 1 + PREMIO_TITULO * mejor : 1;
+  };
   const final = new Map<string, number>();
   for (const [id, puntaje] of base) {
     const entrantes = grafo.entrantes.get(id)?.length ?? 0;
     const lecturas = uso?.get(id)?.lecturas ?? 0;
-    final.set(id, puntaje * (1 + 0.04 * Math.log2(1 + entrantes)) * (1 + 0.05 * Math.log2(1 + lecturas)));
+    final.set(id, puntaje * esElTitulo(grafo.notas.get(id) as Nota) * (reemplazadas.has(id) ? 0.5 : 1) * (1 + 0.04 * Math.log2(1 + entrantes)) * (1 + 0.05 * Math.log2(1 + lecturas)));
   }
   // una nota enlazada con otros buenos resultados trata, casi seguro, de lo mismo
   const vecinos = new Map<string, Set<string>>();
@@ -244,12 +306,26 @@ export function buscarEnGrafo(grafo: Grafo, texto: string, filtros: Filtros = {}
   }
 
   const raices = [...consulta.pesos.keys()];
+  // distintiva: rara para el tamaño de este cerebro (en uno de tres notas todas las palabras son «comunes»)
+  const rareza = Math.min(2, 0.6 * Math.log(1 + (est.n - 0.5) / 1.5));
+  const distintiva = (t: string): boolean => (consulta.pesos.get(t) ?? 0) >= 0.8 && est.df.has(t) && idf(est, t) > rareza;
+  const distintivas = consulta.propios.map((t) => [t, ...(consulta.dichas.get(t) ?? [])].filter(distintiva)).filter((formas) => formas.length);
   return [...final]
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
     .slice(0, limite)
     .map(([id, puntaje]) => {
       const nota = grafo.notas.get(id) as Nota;
-      return { id, titulo: nota.titulo, tipo: nota.tipo, descripcion: nota.descripcion, puntaje, fragmento: fragmento(nota.contenido, raices) };
+      const visible = new Set(terminos(`${nota.titulo} ${(nota.alias ?? []).join(' ')} ${nota.descripcion} ${nota.tags.join(' ')}`));
+      return {
+        id,
+        titulo: nota.titulo,
+        tipo: nota.tipo,
+        descripcion: nota.descripcion,
+        puntaje,
+        fragmento: fragmento(nota.contenido, raices),
+        actualizado: nota.actualizado,
+        fuertes: distintivas.filter((formas) => formas.some((t) => visible.has(t))).length,
+      };
     });
 }
 

@@ -66,6 +66,8 @@ export interface Nota {
   /** motivo por el que hay que revisarla antes de fiarse (lo pone `comprobar`) */
   revisar?: string;
   relaciones?: Partial<Record<Relacion, string[]>>;
+  /** huella del archivo cuando se leyó; no se guarda en la nota */
+  version?: string;
 }
 
 export interface Arista {
@@ -79,6 +81,8 @@ export interface Arista {
 export interface Uso {
   lecturas: number;
   ultimaLectura?: string;
+  /** lecturas que pierden peso con los días: lo que importa ahora */
+  interes?: number;
 }
 
 export interface Grafo {

@@ -1,7 +1,8 @@
 #!/bin/bash
 # Abre Orbis en el Mac sin terminal (lo usa Orbis.app; la instala scripts/instalar-mac.sh).
-# Si el servidor ya corre, solo abre la ventana; si no, lo levanta. La ventana es una propia de Chrome, sin barras,
-# y el servidor se apaga solo 3 minutos después de cerrarla. Registro: ~/Library/Logs/Orbis.log
+# Lo normal es que el motor ya esté encendido (launchd, com.orbis.motor) y solo haya que abrir la ventana, que es una
+# propia de Chrome, sin barras. Si no hay motor instalado, levanta un servidor que se apaga solo 3 minutos después de
+# cerrarla. Registro: ~/Library/Logs/Orbis-motor.log, o ~/Library/Logs/Orbis.log sin motor.
 # Con una terminal a la vista: npm run app:abrir
 #
 # Variables (opcionales): CEREBRO_PUERTO (4810), CEREBRO_RAIZ, ORBIS_NAVEGADOR (chrome | predeterminado | ninguno)
@@ -11,6 +12,7 @@ RAIZ="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PUERTO="${CEREBRO_PUERTO:-4810}"
 URL="http://127.0.0.1:$PUERTO"
 LOG="$HOME/Library/Logs/Orbis.log"
+mkdir -p "$(dirname "$LOG")"
 CANDADO="${TMPDIR:-/tmp}/orbis-arranque.lock"
 
 avisar() {  # avisar "texto": notificación del sistema (y por la terminal)
@@ -40,6 +42,12 @@ if ! mkdir "$CANDADO" 2>/dev/null; then
   if [ -n "$(find "$CANDADO" -maxdepth 0 -mmin +3 2>/dev/null)" ]; then rmdir "$CANDADO" 2>/dev/null; mkdir "$CANDADO" 2>/dev/null || exit 0; else exit 0; fi
 fi
 trap 'rmdir "$CANDADO" 2>/dev/null' EXIT
+
+MOTOR="$HOME/Library/LaunchAgents/com.orbis.motor.plist"
+if ! sano && [ -f "$MOTOR" ]; then
+  launchctl bootstrap "gui/$(id -u)" "$MOTOR" >/dev/null 2>&1 || launchctl kickstart "gui/$(id -u)/com.orbis.motor" >/dev/null 2>&1
+  for _ in $(seq 1 60); do sano && break; sleep 0.25; done
+fi
 
 if ! sano; then
   if [ ! -f node_modules/.package-lock.json ]; then

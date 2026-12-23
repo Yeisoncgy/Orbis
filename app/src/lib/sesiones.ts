@@ -40,7 +40,7 @@ function paso(e: EventoApi, titulo: (id: string) => string): Paso {
     return { ...base, clase: 'buscar', titulo: que, detalle: e.consulta ? `buscó; ${e.notas.length} ${e.notas.length === 1 ? 'resultado' : 'resultados'}` : 'miró la ficha' };
   }
   if (e.accion === 'leer') return { ...base, clase: 'leer', titulo: lista, detalle: ['leyó', costo].filter(Boolean).join(', ') };
-  if (e.accion === 'escribir') return { ...base, clase: 'escribir', titulo: lista, detalle: 'queda sin revisar' };
+  if (e.accion === 'escribir') return { ...base, clase: 'escribir', titulo: lista, detalle: 'guardó en el cerebro' };
   if (e.accion === 'estado') return { ...base, clase: 'estado', titulo: lista, detalle: 'cambió su estado' };
   // 'sugerir' y cualquier acción que llegue en el futuro: notas que Orbis le pasó al agente sin que las pidiera
   return { ...base, clase: 'sugerir', titulo: lista || 'Orbis le pasó notas', detalle: (e.accion as string) === 'sugerir' ? 'Orbis se las sugirió' : String(e.accion) };

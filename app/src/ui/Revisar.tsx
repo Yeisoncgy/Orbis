@@ -9,6 +9,8 @@ import { COLOR_TIPO, SINGULAR_TIPO } from '../lib/tipos.ts';
 import type { Estado } from '../../../core/src/tipos.ts';
 import { contenido, MUELLE } from './comun.tsx';
 
+const MOTIVO = { choque: 'dice lo contrario que otra', repetida: 'parece la misma que otra', reemplazada: 'otra la reemplaza', vencida: 'ya venció' } as const;
+
 function Hoja({ cerebro, id, rotulo }: { cerebro: string; id: string; rotulo: string }) {
   const { data: nota } = useQuery({ queryKey: ['nota', cerebro, id], queryFn: () => api.nota(cerebro, id) });
   const html = useMemo(() => (nota ? contenido(nota) : ''), [nota]);
@@ -24,7 +26,7 @@ function Hoja({ cerebro, id, rotulo }: { cerebro: string; id: string; rotulo: st
           <h3>{nota.titulo}</h3>
           <p className="resumen-n">{nota.descripcion}</p>
           <p className="dato">
-            {nota.estado === 'reciente' ? `${nota.origen === 'agente' ? 'La escribió un agente' : nota.origen === 'persona' ? 'La capturaste tú' : 'La escribió alguien'} el ${fechaCorta(nota.actualizado)}` : `Verificada el ${fechaCorta(nota.verificado ?? nota.actualizado)} · ${nota.lecturas} lecturas`}
+            {`Actualizada el ${fechaCorta(nota.actualizado)} · ${nota.lecturas} lecturas`}
           </p>
           <div className="texto" dangerouslySetInnerHTML={{ __html: html }} />
         </>
@@ -34,7 +36,7 @@ function Hoja({ cerebro, id, rotulo }: { cerebro: string; id: string; rotulo: st
 }
 
 /**
- * La mesa de revisión: lo que escribió un agente, junto a la nota que más se le parece.
+ * La mesa de decisiones: notas que se contradicen, repetidas, reemplazadas que siguen vivas y vencidas.
  * Cada decisión se aplica al instante, con las mismas reglas que usan los agentes y un cambio en el historial.
  */
 export function Revisar({ cerebro }: { cerebro: string }) {
@@ -46,12 +48,12 @@ export function Revisar({ cerebro }: { cerebro: string }) {
   const actual = pendientes[Math.min(i, pendientes.length - 1)];
   const otra = actual?.parecidas[0];
 
-  const decidir = async (estado: Estado, texto: string, fusionadaEn?: string) => {
-    if (!actual || ocupado) return;
+  const decidir = async (estado: Estado, texto: string, fusionadaEn?: string, id = actual?.id) => {
+    if (!id || ocupado) return;
     setOcupado(estado);
     try {
       marcarPropio();
-      await api.estado(cerebro, [actual.id], estado, fusionadaEn);
+      await api.estado(cerebro, [id], estado, fusionadaEn);
       for (const clave of ['revisar', 'grafo', 'cerebros', 'nota', 'salud', 'resumen', 'decisiones']) await cliente.invalidateQueries({ queryKey: [clave] });
       avisar(texto);
       setI((n) => Math.min(n, Math.max(pendientes.length - 2, 0)));
@@ -62,14 +64,19 @@ export function Revisar({ cerebro }: { cerebro: string }) {
     }
   };
 
+  const choque = actual?.motivo === 'choque' && otra;
+  // entre dos que se contradicen, quedarse con una es retirar la otra
+  const dejar = () => (choque ? decidir('obsoleta', 'Vale esta: la otra quedó retirada', undefined, otra.id) : decidir('consolidada', 'Se queda: confirmada hoy'));
+  const retirar = () => decidir('obsoleta', choque ? 'Vale la otra: esta quedó retirada' : 'Retirada: queda en el historial', actual?.motivo === 'repetida' ? otra?.id : undefined);
+
   useEffect(() => {
     if (!revisando) return;
     const tecla = (e: KeyboardEvent) => {
       if (/^(INPUT|TEXTAREA)$/.test((e.target as HTMLElement).tagName) || e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.key === 'j' || e.key === 'ArrowDown') setI((n) => Math.min(n + 1, pendientes.length - 1));
       if (e.key === 'k' || e.key === 'ArrowUp') setI((n) => Math.max(n - 1, 0));
-      if (e.key === 'a') void decidir('consolidada', 'Aprobada: ya es de fiar');
-      if (e.key === 'x') void decidir('obsoleta', 'Descartada: queda en el historial');
+      if (e.key === 'a') void dejar();
+      if (e.key === 'x') void retirar();
     };
     addEventListener('keydown', tecla);
     return () => removeEventListener('keydown', tecla);
@@ -79,19 +86,19 @@ export function Revisar({ cerebro }: { cerebro: string }) {
     <AnimatePresence>
       {revisando && (
         <motion.div className="velo mesa-velo" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setRevisando(false)}>
-          <motion.div className="mesa vidrio" role="dialog" aria-label="Revisar lo nuevo" initial={{ opacity: 0, y: 30, scale: 0.97 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 20, scale: 0.98 }} transition={MUELLE} onClick={(e) => e.stopPropagation()}>
+          <motion.div className="mesa vidrio" role="dialog" aria-label="Por decidir" initial={{ opacity: 0, y: 30, scale: 0.97 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 20, scale: 0.98 }} transition={MUELLE} onClick={(e) => e.stopPropagation()}>
             <button type="button" className="cerrar" onClick={() => setRevisando(false)} aria-label="Cerrar">
               <X size={18} />
             </button>
             <header>
-              <h2>Lo nuevo, sin revisar</h2>
-              <p>{pendientes.length === 0 ? 'No hay nada pendiente.' : `${pendientes.length === 1 ? 'Una nota espera' : `${pendientes.length} notas esperan`} tu visto bueno. Hasta que las revises, salen marcadas como no confiables para los agentes.`}</p>
+              <h2>Por decidir</h2>
+              <p>{pendientes.length === 0 ? 'No hay nada pendiente.' : 'Solo lo que un agente no puede resolver solo: notas que dicen lo contrario, que se repiten o que vencieron. Lo demás se comprueba solo al leerlo.'}</p>
             </header>
             {pendientes.length === 0 ? (
               <div className="mesa-vacia">
                 <div className="orbe-ok" />
-                <h3>Todo revisado</h3>
-                <p>Cuando un agente escriba algo nuevo, aparecerá aquí junto a la nota que más se le parezca.</p>
+                <h3>Nada por decidir</h3>
+                <p>Si dos notas se contradicen o se repiten, aparecerán aquí juntas.</p>
               </div>
             ) : (
               <div className="mesa-cuerpo">
@@ -102,7 +109,7 @@ export function Revisar({ cerebro }: { cerebro: string }) {
                         {n === i && <motion.span layoutId="pendiente" className="marca-p" transition={MUELLE} />}
                         <i style={{ background: COLOR_TIPO[p.tipo], color: COLOR_TIPO[p.tipo] }} />
                         <b>{p.titulo}</b>
-                        <span>{p.parecidas[0] ? `se parece en un ${Math.round(p.parecidas[0].cuanto * 100)} % a otra` : 'no se parece a ninguna'}</span>
+                        <span>{MOTIVO[p.motivo]}</span>
                       </button>
                     </li>
                   ))}
@@ -110,20 +117,20 @@ export function Revisar({ cerebro }: { cerebro: string }) {
                 {actual && (
                   <div className="comparar">
                     <div className={`hojas${otra ? '' : ' una'}`} key={actual.id}>
-                      <Hoja cerebro={cerebro} id={actual.id} rotulo="La nueva" />
+                      <Hoja cerebro={cerebro} id={actual.id} rotulo={actual.motivo === 'choque' ? 'Una dice' : actual.motivo === 'vencida' ? 'Venció' : 'La más vieja'} />
                       {otra && (
                         <>
                           <div className="parecido" aria-hidden="true">
                             <b>{Math.round(otra.cuanto * 100)}%</b>
                             <span>parecidas</span>
                           </div>
-                          <Hoja cerebro={cerebro} id={otra.id} rotulo="La que ya tenías" />
+                          <Hoja cerebro={cerebro} id={otra.id} rotulo={actual.motivo === 'choque' ? 'La otra dice' : 'La más nueva'} />
                         </>
                       )}
                     </div>
                     <footer>
-                      <button type="button" className="boton fuerte" disabled={!!ocupado} onClick={() => void decidir('consolidada', 'Aprobada: ya es de fiar')}>
-                        {ocupado === 'consolidada' ? <LoaderCircle size={15} className="gira-e" /> : <Check size={15} />} Aprobar <kbd>A</kbd>
+                      <button type="button" className="boton fuerte" disabled={!!ocupado} onClick={() => void dejar()}>
+                        {ocupado === 'consolidada' ? <LoaderCircle size={15} className="gira-e" /> : <Check size={15} />} {choque ? 'Vale esta' : actual.motivo === 'repetida' ? 'Son distintas' : 'Dejarla'} <kbd>A</kbd>
                       </button>
                       {otra && (
                         <button
@@ -154,8 +161,8 @@ export function Revisar({ cerebro }: { cerebro: string }) {
                       >
                         <Pencil size={15} /> Corregir
                       </button>
-                      <button type="button" className="boton descartar" disabled={!!ocupado} onClick={() => void decidir('obsoleta', 'Descartada: queda en el historial')}>
-                        {ocupado === 'obsoleta' ? <LoaderCircle size={15} className="gira-e" /> : <Archive size={15} />} Descartar <kbd>X</kbd>
+                      <button type="button" className="boton descartar" disabled={!!ocupado} onClick={() => void retirar()}>
+                        {ocupado === 'obsoleta' ? <LoaderCircle size={15} className="gira-e" /> : <Archive size={15} />} {choque ? 'Vale la otra' : 'Retirarla'} <kbd>X</kbd>
                       </button>
                       <button
                         type="button"

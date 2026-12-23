@@ -124,11 +124,8 @@ export function Nota({ cerebro, id }: { cerebro: string; id: string }) {
   const html = useMemo(() => (nota ? contenido(nota) : ''), [nota]);
   const color = nota ? COLOR_TIPO[nota.tipo] : '#7CFFE1';
   const avisos: string[] = [];
-  if (nota?.fusionadaEn) avisos.push(`Se fusionó en otra nota: ${nota.fusionadaEn}.`);
-  else if (nota?.estado === 'obsoleta') avisos.push('Retirada: se conserva como historia.');
-  if (nota?.estado === 'reciente') avisos.push(nota.origen === 'persona' ? 'Sin revisar: la capturaste tú y queda por ordenar.' : 'Sin revisar: la escribió un agente y nadie la ha consolidado.');
-  if (nota?.vencida) avisos.push(`Vencida desde el ${fechaCorta(nota.validoHasta ?? '')}.`);
-  if (nota?.revisar) avisos.push(`Por revisar: ${nota.revisar}`);
+  // los mismos motivos que ve un agente al leerla
+  avisos.push(...(nota?.dudas ?? []).map((d) => d.replace(/`/g, '')));
 
   return (
     <motion.aside className="panel nota vidrio" style={{ '--punto': color } as React.CSSProperties} initial={{ opacity: 0, x: 60, filter: 'blur(10px)' }} animate={{ opacity: 1, x: 0, filter: 'blur(0px)' }} exit={{ opacity: 0, x: 40, filter: 'blur(8px)' }} transition={MUELLE}>
@@ -150,7 +147,7 @@ export function Nota({ cerebro, id }: { cerebro: string; id: string }) {
             <i style={{ background: color, color }} />
             {SINGULAR_TIPO[nota.tipo]}
             {nota.tema ? ` de ${nota.tema.replace(/-/g, ' ')}` : ''}
-            <em className={nota.estado}>{nota.estado === 'reciente' ? 'sin revisar' : nota.estado === 'obsoleta' ? 'retirada' : 'consolidada'}</em>
+            {nota.estado !== 'reciente' && <em className={nota.estado}>{nota.estado === 'obsoleta' ? 'retirada' : 'confirmada'}</em>}
           </p>
           <h2>{nota.titulo}</h2>
           <p className="resumen-n">{nota.descripcion}</p>
@@ -214,9 +211,9 @@ export function Nota({ cerebro, id }: { cerebro: string; id: string }) {
             <button type="button" className="boton fuerte" onClick={() => editar({ id: nota.id })}>
               <Pencil size={15} strokeWidth={2.2} /> Editar
             </button>
-            {nota.estado === 'reciente' && (
-              <button type="button" className="boton aprobar" disabled={cambiando} onClick={() => void marcar('consolidada', 'Nota revisada: ya es de fiar')}>
-                <Check size={15} /> Darla por revisada
+            {nota.estado !== 'obsoleta' && nota.dudas.length > 0 && (
+              <button type="button" className="boton aprobar" disabled={cambiando} onClick={() => void marcar('consolidada', 'Confirmada: vale desde hoy')}>
+                <Check size={15} /> Sigue siendo cierta
               </button>
             )}
             {nota.estado === 'obsoleta' ? (

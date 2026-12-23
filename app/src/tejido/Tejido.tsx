@@ -25,7 +25,7 @@ export function Tejido({ grafo, hilo, panelAncho }: { grafo: GrafoApi; hilo: str
     }
     return grafo.nodos
       .filter((n) => n.estado !== 'obsoleta')
-      .map((n) => ({ id: n.id, titulo: n.titulo, tipo: n.tipo, tema: n.tema ?? 'general', grado: grado.get(n.id) ?? 0, lecturas: n.lecturas, reciente: n.estado === 'reciente', revisar: !!n.revisar || !!n.vencida }));
+      .map((n) => ({ id: n.id, titulo: n.titulo, tipo: n.tipo, tema: n.tema ?? 'general', grado: grado.get(n.id) ?? 0, lecturas: n.lecturas, reciente: false, revisar: !!n.vencida }));
   }, [grafo]);
   const porId = useMemo(() => new Map(grafo.nodos.map((n) => [n.id, n])), [grafo]);
   const datos = useRef(porId);
@@ -57,7 +57,7 @@ export function Tejido({ grafo, hilo, panelAncho }: { grafo: GrafoApi; hilo: str
         if (caja.dataset.id !== id) {
           caja.dataset.id = id;
           caja.style.setProperty('--punto', COLOR_TIPO[nota.tipo]);
-          const estado = nota.estado === 'reciente' ? 'Sin revisar' : nota.revisar ? 'Cita algo que ya no existe' : nota.vencida ? 'Vencida' : '';
+          const estado = nota.vencida ? 'Vencida' : '';
           (caja.children[0] as HTMLElement).textContent = [ETIQUETA_TIPO[nota.tipo], estado].filter(Boolean).join(' · ');
           (caja.children[1] as HTMLElement).textContent = nota.titulo;
           (caja.children[2] as HTMLElement).textContent = nota.descripcion;

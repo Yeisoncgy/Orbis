@@ -89,7 +89,8 @@ export interface Resumen {
   hasta: string;
   aprendido: FichaCorta[];
   tuyas: FichaCorta[];
-  sinRevisar: FichaCorta[];
+  /** repetidas y reemplazadas: con qué otra nota hay que juntarlas */
+  porDecidir: FichaCorta[];
   porComprobar: FichaCorta[];
   choques: { a: FichaCorta; b: FichaCorta }[];
   uso: { sesiones: number; lecturas: number; busquedas: number; sugeridas: number; tokens: number; masLeidas: { id: string; titulo: string; veces: number }[]; sinResultado: string[] };

@@ -1,11 +1,11 @@
 {
   "name": "cerebro",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "description": "Cerebros de conocimiento en Markdown para agentes de Claude Code",
   "scripts": {
-    "build": "esbuild cli/cerebro.ts --bundle --platform=node --format=esm --target=node24 --outfile=dist/cerebro.mjs --banner:js=\"import{createRequire as __cr}from'module';const require=__cr(import.meta.url);\" && esbuild cli/hooks.ts --bundle --platform=node --format=esm --target=node24 --outfile=dist/cerebro-hooks.mjs --banner:js=\"import{createRequire as __cr}from'module';const require=__cr(import.meta.url);\" && esbuild cli/mcp.ts --bundle --platform=node --format=esm --target=node24 --outfile=dist/cerebro-mcp.mjs --banner:js=\"import{createRequire as __cr}from'module';const require=__cr(import.meta.url);\"",
+    "build": "esbuild cli/cerebro.ts --bundle --platform=node --format=esm --target=node24 --outfile=dist/cerebro.mjs --banner:js=\"import{createRequire as __cr}from'module';const require=__cr(import.meta.url);\" && esbuild cli/hooks.ts --bundle --platform=node --format=esm --target=node24 --outfile=dist/cerebro-hooks.mjs --banner:js=\"import{createRequire as __cr}from'module';const require=__cr(import.meta.url);\" && esbuild cli/mcp.ts --bundle --platform=node --format=esm --target=node24 --outfile=dist/cerebro-mcp.mjs --banner:js=\"import{createRequire as __cr}from'module';const require=__cr(import.meta.url);\" && esbuild servidor/servidor.ts --bundle --platform=node --format=esm --target=node24 --outfile=dist/orbis-motor.mjs --banner:js=\"import{createRequire as __cr}from'module';const require=__cr(import.meta.url);\"",
     "typecheck": "tsc --noEmit && tsc --noEmit -p app",
     "test": "node --test \"core/test/*.test.ts\" \"cli/test/*.test.ts\" \"servidor/test/*.test.ts\"",
     "cerebro": "node cli/cerebro.ts",

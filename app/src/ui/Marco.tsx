@@ -46,7 +46,7 @@ function Cerebros({ cerebros, actual }: { cerebros: CerebroApi[]; actual: string
                   </b>
                   <span>{c.descripcion}</span>
                   <small>
-                    {miles(c.notas)} notas{c.recientes ? ` · ${c.recientes} sin revisar` : ''}
+                    {miles(c.notas)} notas{c.porDecidir ? ` · ${c.porDecidir} por decidir` : ''}
                   </small>
                 </button>
               </li>
@@ -87,7 +87,7 @@ function Herramientas() {
   );
 }
 
-export function Barra({ cerebros, cerebro, recientes, conexion, viva }: { cerebros: CerebroApi[]; cerebro: string; recientes: number; conexion: Conexion; viva: boolean }) {
+export function Barra({ cerebros, cerebro, porDecidir, conexion, viva }: { cerebros: CerebroApi[]; cerebro: string; porDecidir: number; conexion: Conexion; viva: boolean }) {
   const { setBuscando, setRevisando, setAtajos } = useApp();
   return (
     <motion.nav className="arriba" initial={{ opacity: 0, y: -14 }} animate={{ opacity: 1, y: 0 }} transition={{ ...SUAVE, delay: 0.2 }}>
@@ -106,9 +106,9 @@ export function Barra({ cerebros, cerebro, recientes, conexion, viva }: { cerebr
         <i />
         {conexion === 'sin-conexion' ? 'Sin conexión' : viva ? 'Un agente está pensando' : 'En calma'}
       </span>
-      <button type="button" className={`nuevo${recientes ? '' : ' nada'}`} onClick={() => setRevisando(true)}>
-        Revisar lo nuevo
-        <b>{recientes}</b>
+      <button type="button" className={`nuevo${porDecidir ? '' : ' nada'}`} onClick={() => setRevisando(true)}>
+        Por decidir
+        <b>{porDecidir}</b>
       </button>
       <button type="button" className="redondo" onClick={() => setAtajos(true)} aria-label="Atajos y ayuda">
         <CircleHelp size={18} />
@@ -149,14 +149,15 @@ export function Titular({ cerebro, sesion }: { cerebro: string; sesion?: Sesion 
   );
 }
 
-/** Signos vitales y composición: cuánto cuesta el cerebro, cuánto está revisado y cuánto se usa */
+/** Signos vitales y composición: cuánto cuesta el cerebro, cuánto está al día y cuánto se usa */
 export function Vitales({ salud, grafo }: { salud?: SaludApi; grafo: GrafoApi }) {
   const { soloTipo, alternarTipo, resaltar, motivoResalte } = useApp();
   const [vacias, setVacias] = useState(false);
   const vivas = grafo.nodos.filter((n) => n.estado !== 'obsoleta');
   const cuenta = ORDEN_TIPOS.map((t) => vivas.filter((n) => n.tipo === t).length);
   const total = Math.max(1, vivas.length);
-  const dudosas = vivas.filter((n) => n.revisar || n.vencida).map((n) => n.id);
+  const dudosas = vivas.filter((n) => n.vencida).map((n) => n.id);
+  const alDia = salud ? 1 - salud.porDecidir / Math.max(1, salud.vivas) : 1;
   const mapa = salud ? salud.mapaTokens / salud.presupuesto : 0;
   const viendoDudosas = motivoResalte === 'dudosas';
 
@@ -170,11 +171,11 @@ export function Vitales({ salud, grafo }: { salud?: SaludApi; grafo: GrafoApi })
             </b>
             <span>mapa</span>
           </Anillo>
-          <Anillo fraccion={salud.consolidadas / Math.max(1, salud.vivas)} color="#5AB0FF">
+          <Anillo fraccion={alDia} color="#5AB0FF">
             <b>
-              <Conteo valor={Math.round((salud.consolidadas / Math.max(1, salud.vivas)) * 100)} />%
+              <Conteo valor={Math.floor(alDia * 100)} />%
             </b>
-            <span>revisado</span>
+            <span>al día</span>
           </Anillo>
           <Anillo fraccion={salud.leidas / Math.max(1, salud.vivas)} color="#C3B8FF">
             <b>
@@ -225,7 +226,7 @@ export function Vitales({ salud, grafo }: { salud?: SaludApi; grafo: GrafoApi })
           {dudosas.length > 0 && (
             <button type="button" className={viendoDudosas ? 'activa' : ''} onClick={() => resaltar(viendoDudosas ? [] : dudosas, 'dudosas')}>
               <b>{dudosas.length}</b>
-              <span>{viendoDudosas ? 'Encendidas en el tejido. Toca para apagar.' : 'citan algo que ya no existe. Toca para verlas.'}</span>
+              <span>{viendoDudosas ? (dudosas.length === 1 ? 'Encendida' : 'Encendidas') + ' en el tejido. Toca para apagar.' : dudosas.length === 1 ? 'ya venció. Toca para verla.' : 'ya vencieron. Toca para verlas.'}</span>
             </button>
           )}
           {salud && salud.sinResultado.length > 0 && (
@@ -367,7 +368,7 @@ const ATAJOS: [string, string][] = [
   ['C', `Captura rápida: una idea en segundos, ${MOD} Enter la guarda`],
   ['E  ·  H', 'Editar la nota abierta  ·  ver su historial'],
   ['B  ·  D  ·  S', 'Bitácora del día  ·  decisiones en el tiempo  ·  tu semana'],
-  ['R', 'Revisar lo nuevo (A aprueba, X descarta)'],
+  ['R', 'Lo que está por decidir (A la deja, X la retira)'],
   ['Espacio', 'Pausar o seguir en vivo'],
   ['Esc', 'Cerrar lo que esté abierto o recoger la neurona sacada'],
 ];

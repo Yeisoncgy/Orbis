@@ -17,6 +17,13 @@ const SECRETOS: [RegExp, string][] = [
   [/\bAKIA[0-9A-Z]{16}\b/, 'una clave de AWS'],
   [/\bsb[ps]_[A-Za-z0-9]{20,}/, 'una clave de Supabase'],
   [/\bre_[A-Za-z0-9]{20,}/, 'una clave de Resend'],
+  [/\bAIza[0-9A-Za-z_-]{35}\b/, 'una clave de Google'],
+  [/\b(?:EAA|IGAA)[A-Za-z0-9]{40,}/, 'un token de Meta o Instagram'],
+  [/\bwhsec_[A-Za-z0-9+/=]{20,}/, 'el secreto de un webhook'],
+  [/\b(?:prv|pub)_(?:prod|test)_[A-Za-z0-9]{16,}/, 'una llave de Wompi'],
+  [/\bAPP_USR-[0-9a-f-]{20,}/i, 'un token de Mercado Pago'],
+  [/\b\d{8,10}:AA[\w-]{30,}/, 'el token de un bot de Telegram'],
+  [/\bsb_secret_[A-Za-z0-9_]{16,}/, 'una clave de Supabase'],
   [/\b[a-z][a-z0-9+.-]*:\/\/[^\s:@/<>]{2,}:[^\s:@/<>]{4,}@[^\s]+/i, 'una dirección con usuario y contraseña'],
 ];
 

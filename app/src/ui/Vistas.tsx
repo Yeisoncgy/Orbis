@@ -395,7 +395,6 @@ function VistaDecisiones({ cerebro }: { cerebro: string }) {
                       <p className="meta-d">
                         {fechaCorta(d.fecha)}
                         {d.tema && <em>{d.tema.replace(/-/g, ' ')}</em>}
-                        {d.estado === 'reciente' && <em className="reciente">sin revisar</em>}
                         {d.estado === 'obsoleta' && <em className="obsoleta">retirada</em>}
                         {d.vencida && <em className="vencida">vencida</em>}
                       </p>
@@ -438,7 +437,6 @@ function Lista({ notas, abrir, vacio, max = 8 }: { notas: FichaCorta[]; abrir: (
               <span>{n.motivo ?? n.descripcion}</span>
               <small>
                 {SINGULAR_TIPO[n.tipo]} · {n.actualizado === hoyLocal() ? 'hoy' : n.actualizado === correr(hoyLocal(), -1) ? 'ayer' : fechaCorta(n.actualizado)}
-                {n.estado === 'reciente' ? ' · sin revisar' : ''}
               </small>
             </button>
           </li>
@@ -498,9 +496,9 @@ function VistaSemana({ cerebro }: { cerebro: string }) {
         <Tarjeta titulo="Lo que aprendieron tus agentes" icono={<Bot size={16} />} cifra={r.aprendido.length} clase="ancha">
           <Lista notas={r.aprendido} abrir={abrir} vacio="Ningún agente escribió esta semana." />
         </Tarjeta>
-        <Tarjeta titulo="Esperan tu revisión" icono={<Eye size={16} />} cifra={r.sinRevisar.length} clase={r.sinRevisar.length ? 'atencion' : ''}>
-          <Lista notas={r.sinRevisar} abrir={abrir} vacio="Todo está revisado." max={5} />
-          {r.sinRevisar.length > 0 && (
+        <Tarjeta titulo="Por juntar" icono={<Eye size={16} />} cifra={r.porDecidir.length} clase={r.porDecidir.length ? 'atencion' : ''}>
+          <Lista notas={r.porDecidir} abrir={abrir} vacio="No hay notas repetidas." max={5} />
+          {r.porDecidir.length > 0 && (
             <button
               type="button"
               className="boton fuerte"
@@ -509,7 +507,7 @@ function VistaSemana({ cerebro }: { cerebro: string }) {
                 setRevisando(true);
               }}
             >
-              Revisarlas ahora
+              Decidirlas ahora
             </button>
           )}
         </Tarjeta>
@@ -532,8 +530,8 @@ function VistaSemana({ cerebro }: { cerebro: string }) {
             <p className="vacio-t">Ninguna nota contradice a otra.</p>
           )}
         </Tarjeta>
-        <Tarjeta titulo="Por comprobar" icono={<TriangleAlert size={16} />} cifra={r.porComprobar.length} clase={r.porComprobar.length ? 'atencion' : ''}>
-          <Lista notas={r.porComprobar} abrir={abrir} vacio="Nada vencido ni marcado." max={5} />
+        <Tarjeta titulo="Vencidas" icono={<TriangleAlert size={16} />} cifra={r.porComprobar.length} clase={r.porComprobar.length ? 'atencion' : ''}>
+          <Lista notas={r.porComprobar} abrir={abrir} vacio="Nada vencido." max={5} />
         </Tarjeta>
         <Tarjeta titulo="Lo más leído" icono={<BookOpen size={16} />}>
           {r.uso.masLeidas.length ? (

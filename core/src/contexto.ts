@@ -1,13 +1,11 @@
-// Memoria que llega sola: qué notas tocan un archivo, marcar las que un cambio pudo dejar viejas, aprender alias
-// de lo que los agentes buscaron y no encontraron, y medir si las sugerencias sirven.
+// Memoria que llega sola: qué notas tocan un archivo, aprender alias de lo que los agentes buscaron y no encontraron, y
+// medir si las sugerencias sirven.
 import { resolve, sep } from 'node:path';
 import { commit, conBloqueo, guardarNota, leerEventos, type Evento } from './almacen.ts';
+import { rutasCitadas } from './confianza.ts';
 import { abrir, regenerarMapa } from './consultas.ts';
-import { rutasCitadas } from './mantenimiento.ts';
-import { hoy, slug } from './nota.ts';
+import { slug } from './nota.ts';
 import type { Grafo, Nota } from './tipos.ts';
-
-export const MOTIVO_EDICION = 'se editó un archivo que cita';
 
 /** ¿La ruta citada por una nota es este archivo? Las notas citan rutas relativas a distintas subcarpetas. */
 export function citaArchivo(ruta: string, archivo: string): boolean {
@@ -17,37 +15,19 @@ export function citaArchivo(ruta: string, archivo: string): boolean {
   return abs === r || abs.endsWith(`/${r}`);
 }
 
+const citasDe = new WeakMap<Grafo, { nota: Nota; rutas: string[] }[]>();
+
 /** Notas vivas que citan el archivo (en `fuente` o entre comillas invertidas), las más enlazadas primero. */
 export function notasQueCitan(grafo: Grafo, archivo: string): Nota[] {
-  const notas: Nota[] = [];
-  for (const nota of grafo.notas.values()) {
-    if (nota.estado === 'obsoleta') continue;
-    if (rutasCitadas(nota).some((r) => citaArchivo(r, archivo))) notas.push(nota);
+  let citas = citasDe.get(grafo);
+  if (!citas) {
+    citas = [...grafo.notas.values()].filter((n) => n.estado !== 'obsoleta').map((nota) => ({ nota, rutas: rutasCitadas(nota) })).filter((c) => c.rutas.length);
+    citasDe.set(grafo, citas);
   }
-  return notas.sort((a, b) => (grafo.entrantes.get(b.id)?.length ?? 0) - (grafo.entrantes.get(a.id)?.length ?? 0) || a.id.localeCompare(b.id));
-}
-
-/**
- * Un agente editó un archivo que estas notas citan: quedan marcadas para revisar (sale en el mapa y al leerlas)
- * hasta que alguien las corrija o las consolide. No se toca la que ya tenía una marca.
- */
-export async function marcarPorEdicion(nombre: string, ids: string[], archivo: string): Promise<string[]> {
-  if (!ids.length) return [];
-  return conBloqueo(nombre, async () => {
-    const { grafo } = await abrir(nombre);
-    const marcadas: string[] = [];
-    for (const id of ids) {
-      const nota = grafo.notas.get(id);
-      if (!nota || nota.revisar || nota.estado === 'obsoleta') continue;
-      await guardarNota(nombre, { ...nota, revisar: `${MOTIVO_EDICION}: ${archivo} (${hoy()}); confirma que sigue siendo cierta` });
-      marcadas.push(id);
-    }
-    if (marcadas.length) {
-      await commit(nombre, `cerebro: marca para revisar ${marcadas.length} notas por un cambio en ${archivo}`);
-      await regenerarMapa(nombre);
-    }
-    return marcadas;
-  });
+  return citas
+    .filter((c) => c.rutas.some((r) => citaArchivo(r, archivo)))
+    .map((c) => c.nota)
+    .sort((a, b) => (grafo.entrantes.get(b.id)?.length ?? 0) - (grafo.entrantes.get(a.id)?.length ?? 0) || a.id.localeCompare(b.id));
 }
 
 /* ── Alias aprendidos ───────────────────────────────────────────────── */

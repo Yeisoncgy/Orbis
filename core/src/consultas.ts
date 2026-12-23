@@ -5,10 +5,12 @@ import {
   conBloqueo,
   guardarMapa,
   guardarNota,
+  hacerDespues,
   leerEventos,
   leerMeta,
   leerUso,
   listarCerebros,
+  memoriaViva,
   nombresDeCerebros,
   origenActual,
   proyectoActual,
@@ -16,16 +18,18 @@ import {
   respaldoDiario,
   rotarActividad,
   sesionActual,
+  textoDeVersion,
+  unirCambios,
 } from './almacen.ts';
 import { buscarEnGrafo, parecidoDeTitulo, sugerencias, type Filtros, type Resultado } from './busqueda.ts';
+import { dudas } from './confianza.ts';
 import { construirGrafo, enlaceExterno, indiceDeNotas, resolverEnlace, salientesDe, vecindario } from './grafo.ts';
 import { textoMapa } from './mapa.ts';
-import { ErrorNota, extraerEnlaces, hoy, relacionesDe, slug, tokensDe, vencida } from './nota.ts';
+import { ErrorNota, extraerEnlaces, fechaCorta, hoy, idDeTitulo, leerNota, relacionesDe, slug, tokensDe, vencida } from './nota.ts';
 import { avisosDeForma, buscarSecretos, CONTENIDO_MINIMO, DESCRIPCION_MAXIMA } from './reglas.ts';
 import {
   ESTADOS,
   NOMBRE_RELACION,
-  NOMBRE_TIPO,
   RELACIONES,
   TIPOS,
   type Estado,
@@ -37,9 +41,18 @@ import {
 
 export type { Resultado };
 
+const grafos = new WeakMap<Map<string, Nota>, { cerebros: string; grafo: Grafo }>();
+
 export async function abrir(nombre: string): Promise<{ grafo: Grafo; errores: string[] }> {
   const { notas, errores } = await cargarNotas(nombre);
-  return { grafo: construirGrafo(notas, nombresDeCerebros()), errores };
+  // el motor entrega el mismo mapa de notas mientras nada cambie: con él vale el mismo grafo
+  const cerebros = [...nombresDeCerebros()].join(' ');
+  let g = grafos.get(notas);
+  if (!g || g.cerebros !== cerebros) {
+    g = { cerebros, grafo: construirGrafo(notas, nombresDeCerebros()) };
+    grafos.set(notas, g);
+  }
+  return { grafo: g.grafo, errores };
 }
 
 /** Búsqueda sobre un grafo ya abierto (la usa el servidor de la app) */
@@ -60,7 +73,10 @@ async function mapaRaiz(nombre: string): Promise<string> {
 }
 
 export async function regenerarMapa(nombre: string): Promise<void> {
-  await guardarMapa(nombre, `${CABECERA_MAPA}\n${await mapaRaiz(nombre)}\n`);
+  const tarea = async () => guardarMapa(nombre, `${CABECERA_MAPA}\n${await mapaRaiz(nombre)}\n`);
+  // MAPA.md se lee al abrir una sesión: que llegue un segundo después no le importa a nadie, y esperarlo sí
+  if (memoriaViva()) hacerDespues(`mapa:${nombre}`, 1500, tarea);
+  else await tarea();
 }
 
 /** `presupuesto`: otro tope solo para esta vez (los hooks piden uno corto); no reescribe MAPA.md */
@@ -69,7 +85,6 @@ export async function mapa(nombre: string, selector?: string, presupuesto?: numb
   const { grafo, errores } = await abrir(nombre);
   const uso = await leerUso(nombre);
   const texto = textoMapa(presupuesto ? { ...meta, presupuestoMapa: presupuesto } : meta, grafo, errores, uso, selector);
-  if (!selector && !presupuesto) await guardarMapa(nombre, `${CABECERA_MAPA}\n${texto}\n`);
   await registrarActividad(nombre, 'mapa', [], { consulta: selector, tokens: tokensDe(texto) });
   return texto;
 }
@@ -80,10 +95,15 @@ export interface OpcionesBuscar extends Filtros {
   limite?: number;
   /** busca en todos los cerebros y dice de cuál es cada resultado */
   todos?: boolean;
+  /** cuántas de las primeras trae completas, para no tener que pedirlas aparte */
+  abrir?: number;
 }
 
+// El id ya es el título: repetirlo costaría lo mismo que otro resultado
 function lineaResultado(r: Resultado, cerebro?: string): string {
-  return `- [${cerebro ? `${cerebro}:` : ''}${r.id}] ${r.titulo} (${r.tipo}): ${r.descripcion}\n  ${r.fragmento}`;
+  const titulo = slug(r.titulo).startsWith(r.id) ? '' : `${r.titulo}. `;
+  const fragmento = r.fragmento.replace(/[#*`>|]/g, '').replace(/\s+/g, ' ').trim();
+  return `- [${cerebro ? `${cerebro}:` : ''}${r.id}] ${titulo}${r.descripcion} (${r.tipo}, ${fechaCorta(r.actualizado)})\n  ${fragmento}`;
 }
 
 export async function buscar(nombre: string, consulta: string, opciones: OpcionesBuscar | Tipo = {}): Promise<string> {
@@ -110,6 +130,7 @@ export async function buscar(nombre: string, consulta: string, opciones: Opcione
     return texto;
   }
 
+  await leerMeta(nombre);
   const { grafo } = await abrir(nombre);
   const resultados = buscarEnGrafo(grafo, consulta, op, limite, await leerUso(nombre));
   let texto: string;
@@ -119,13 +140,13 @@ export async function buscar(nombre: string, consulta: string, opciones: Opcione
     texto = [
       `Sin resultados para "${consulta}" en ${nombre}.`,
       parecidas.length ? `Palabras parecidas que sí están: ${parecidas.join(', ')}.` : '',
-      'Prueba con menos palabras o con otra forma de decirlo, o abre el índice con `mapa`.',
-      otros.length ? `Otros cerebros: ${otros.join(', ')} (\`--todos\` busca en todos).` : '',
-      'Si lo encuentras por otro camino, agrégale a esa nota un `alias` con las palabras que usaste.',
+      otros.length ? `Otros cerebros: ${otros.join(', ')} (se buscan todos con \`todos\`).` : '',
+      'Si aparece por otro camino, un `alias` en esa nota con estas palabras hace que la próxima búsqueda la encuentre.',
     ]
       .filter(Boolean)
       .join('\n');
   } else {
+    texto = resultados.map((r) => lineaResultado(r)).join('\n');
     // vecinas de los mejores resultados que no salieron: a menudo son el siguiente paso
     const ids = new Set(resultados.map((r) => r.id));
     const cercanas = new Set<string>();
@@ -134,11 +155,11 @@ export async function buscar(nombre: string, consulta: string, opciones: Opcione
         if (!ids.has(v) && grafo.notas.get(v)?.estado !== 'obsoleta') cercanas.add(v);
       }
     }
-    texto = resultados.map((r) => lineaResultado(r)).join('\n');
-    if (cercanas.size) texto += `\nRelacionadas: ${[...cercanas].slice(0, 8).join(', ')}`;
+    if (cercanas.size) texto += `\nCerca de esas: ${[...cercanas].slice(0, 4).join(', ')}`;
   }
   await registrarActividad(nombre, 'buscar', resultados.map((r) => r.id), { consulta, tokens: tokensDe(texto) });
-  return texto;
+  const abiertas = resultados.slice(0, Math.min(Math.max(op.abrir ?? 0, 0), 3)).map((r) => r.id);
+  return abiertas.length ? `${texto}\n\n---\n\n${await leer(nombre, abiertas)}` : texto;
 }
 
 /* ── Leer ───────────────────────────────────────────────────────────── */
@@ -148,50 +169,50 @@ export interface OpcionesLeer {
   breve?: boolean;
   /** solo la sección con este título */
   seccion?: string;
+  /** seguir una nota muy larga desde esta letra */
+  desde?: number;
 }
+
+/** Lo que devuelve una lectura, en letras. Lo que no cabe se pide por sección: una nota enorme no llena la conversación */
+const LEER_MAXIMO = 24000;
 
 function ficha(nota: Nota): string[] {
-  const datos = [`tipo: ${nota.tipo}`, `estado: ${nota.estado}`, `actualizado: ${nota.actualizado}`];
-  if (nota.verificado && nota.verificado !== nota.actualizado) datos.push(`verificado: ${nota.verificado}`);
-  if (nota.validoDesde || nota.validoHasta) datos.push(`válido: ${nota.validoDesde ?? '…'} a ${nota.validoHasta ?? '…'}`);
-  if (nota.tags.length) datos.push(`tags: ${nota.tags.join(', ')}`);
+  const datos = [nota.tipo, `actualizada el ${fechaCorta(nota.actualizado)}`];
+  if (nota.verificado && nota.verificado > nota.actualizado) datos.push(`confirmada el ${fechaCorta(nota.verificado)}`);
+  if (nota.version) datos.push(`version: ${nota.version}`);
   const lineas = [`# ${nota.titulo} [${nota.id}]`, datos.join(' · ')];
-  if (nota.alias?.length) lineas.push(`También se busca como: ${nota.alias.join(', ')}`);
   if (nota.fuente?.length) lineas.push(`Fuente: ${nota.fuente.join(', ')}`);
-  if (nota.origen) lineas.push(`Escrita por: ${nota.origen}${nota.proyecto ? ` (proyecto ${nota.proyecto})` : ''}`);
   return lineas;
-}
-
-function avisosDeConfianza(grafo: Grafo, nota: Nota): string[] {
-  const avisos: string[] = [];
-  if (nota.fusionadaEn) avisos.push(`Fusionada en [${nota.fusionadaEn}]: lee esa en su lugar.`);
-  if (nota.estado === 'obsoleta' && !nota.fusionadaEn) avisos.push('OBSOLETA: retirada del mapa y de la búsqueda; se conserva como historia. Para lo vigente, mira el repositorio o las notas que la enlazan.');
-  if (nota.estado === 'reciente') avisos.push('SIN REVISAR: la escribió un agente y nadie la ha consolidado. Contrástala con el repositorio antes de actuar.');
-  if (vencida(nota)) avisos.push(`VENCIDA desde ${nota.validoHasta}: confirma si sigue siendo cierta.`);
-  if (nota.revisar) avisos.push(`POR REVISAR: ${nota.revisar}`);
-  const reemplazos = grafo.aristas.filter((a) => a.relacion === 'reemplaza' && a.destino === nota.id).map((a) => a.origen);
-  if (reemplazos.length) avisos.push(`Reemplazada por: ${reemplazos.join(', ')}. Lee esa.`);
-  const choques = grafo.aristas
-    .filter((a) => a.relacion === 'contradice' && (a.origen === nota.id || a.destino === nota.id))
-    .map((a) => (a.origen === nota.id ? a.destino : a.origen));
-  if (choques.length) avisos.push(`En conflicto con: ${choques.join(', ')}. No elijas tú: pregúntale al usuario cuál vale.`);
-  return avisos;
 }
 
 function secciones(contenido: string): { titulo: string; texto: string }[] {
   const partes: { titulo: string; texto: string }[] = [];
-  let actual: { titulo: string; lineas: string[] } | undefined;
+  let actual: { titulo: string; lineas: string[] } = { titulo: '', lineas: [] };
   let enBloque = false;
   for (const l of contenido.split(/\r?\n/)) {
     if (/^\s*```/.test(l)) enBloque = !enBloque;
     const m = !enBloque && l.match(/^#{1,4}\s+(.+?)\s*$/);
     if (m) {
-      if (actual) partes.push({ titulo: actual.titulo, texto: actual.lineas.join('\n').trim() });
+      if (actual.lineas.join('').trim()) partes.push({ titulo: actual.titulo, texto: actual.lineas.join('\n').trim() });
       actual = { titulo: m[1], lineas: [l] };
-    } else actual?.lineas.push(l);
+    } else actual.lineas.push(l);
   }
-  if (actual) partes.push({ titulo: actual.titulo, texto: actual.lineas.join('\n').trim() });
+  if (actual.lineas.join('').trim()) partes.push({ titulo: actual.titulo, texto: actual.lineas.join('\n').trim() });
   return partes;
+}
+
+/** Lo que quepa, cortado en un renglón, y cómo pedir el resto: por sección o desde la letra donde va */
+function recortarNota(contenido: string, maximo: number, desde = 0): string {
+  const resto = contenido.slice(desde);
+  if (resto.length <= maximo) return resto;
+  // mejor cortar donde empieza una sección, si no deja por fuera más de un tercio de lo que cabe
+  const titulos = [...resto.slice(0, maximo).matchAll(/\n(?=#{1,4}\s)/g)].map((m) => m.index);
+  const enTitulo = titulos.at(-1) ?? 0;
+  const enRenglon = resto.lastIndexOf('\n', maximo);
+  const corte = enTitulo > maximo * 0.66 ? enTitulo : enRenglon > maximo * 0.5 ? enRenglon : maximo;
+  const faltan = secciones(resto.slice(corte)).map((p) => p.titulo).filter(Boolean);
+  const siguiente = desde + corte;
+  return `${resto.slice(0, corte).trimEnd()}\n\n[la nota sigue: van ${siguiente} de ${contenido.length} letras. El resto se pide con \`desde: ${siguiente}\`${faltan.length ? `, o con \`seccion\`: ${faltan.slice(0, 12).join(' | ')}` : ''}]`;
 }
 
 function pieDeEnlaces(grafo: Grafo, nota: Nota): string[] {
@@ -200,25 +221,28 @@ function pieDeEnlaces(grafo: Grafo, nota: Nota): string[] {
     const ids = grafo.aristas.filter((a) => a.origen === nota.id && a.relacion === r).map((a) => a.destino);
     if (ids.length) pie.push(`${NOMBRE_RELACION[r]}: ${ids.join(', ')}`);
   }
-  const sal = grafo.aristas.filter((a) => a.origen === nota.id && a.clase === 'enlace' && !a.relacion).map((a) => a.destino);
-  const ent = grafo.entrantes.get(nota.id) ?? [];
-  if (sal.length) pie.push(`Enlaza a: ${sal.join(', ')}`);
-  if (ent.length) pie.push(`Enlazada desde: ${[...new Set(ent)].join(', ')}`);
-  const ext = grafo.externos.get(nota.id) ?? [];
-  if (ext.length) pie.push(`En otros cerebros: ${ext.join(', ')}`);
+  // las que ella cita ya están en su texto: aquí van las que la citan a ella
+  const suyas = new Set(salientesDe(grafo, nota.id));
+  const ent = [...new Set(grafo.entrantes.get(nota.id) ?? [])].filter((e) => !suyas.has(e) && grafo.notas.get(e)?.estado !== 'obsoleta');
+  const recientes = ent.sort((a, b) => (grafo.notas.get(b)?.actualizado ?? '').localeCompare(grafo.notas.get(a)?.actualizado ?? ''));
+  if (recientes.length) pie.push(`La citan: ${recientes.slice(0, 8).join(', ')}${recientes.length > 8 ? ` y ${recientes.length - 8} más` : ''}`);
   return pie;
 }
 
 export async function leer(nombre: string, ids: string[], opciones: OpcionesLeer = {}): Promise<string> {
+  await leerMeta(nombre);
   const { grafo } = await abrir(nombre);
   const indice = indiceDeNotas(grafo.notas);
-  const leidas: string[] = [];
+  const leidas: Nota[] = [];
   const bloques: string[] = [];
+  const maximo = Math.floor(LEER_MAXIMO / Math.max(1, ids.length));
+  // lo que una nota corta no usa lo aprovechan las demás
+  let sobra = 0;
 
   for (const pedido of ids) {
     // [[otro-cerebro:id]] se lee desde aquí sin cambiar de cerebro
     const externo = enlaceExterno(pedido, nombresDeCerebros());
-    if (externo && !resolverEnlace(grafo.notas, indice, pedido)) {
+    if (externo && !grafo.notas.has(pedido)) {
       bloques.push(await leer(externo.cerebro, [externo.id], opciones));
       continue;
     }
@@ -229,21 +253,21 @@ export async function leer(nombre: string, ids: string[], opciones: OpcionesLeer
       bloques.push(`[${pedido}] no existe en ${nombre}.${parecidas.length ? ` Quizás: ${parecidas.join(', ')}.` : ' Búscala con `buscar`.'}`);
       continue;
     }
-    leidas.push(nota.id);
-    const cabecera = [...ficha(nota), ...avisosDeConfianza(grafo, nota)];
-    const pie = pieDeEnlaces(grafo, nota);
-    const partes = secciones(nota.contenido);
+    leidas.push(nota);
+    const partes = secciones(nota.contenido).filter((p) => p.titulo);
 
     if (opciones.seccion) {
       const buscada = slug(opciones.seccion);
       const parte = partes.find((p) => slug(p.titulo) === buscada) ?? partes.find((p) => slug(p.titulo).includes(buscada));
       bloques.push(
         parte
-          ? [`# ${nota.titulo} [${nota.id}] · ${parte.titulo}`, '', parte.texto].join('\n')
+          ? [`# ${nota.titulo} [${nota.id}] · ${parte.titulo}`, `version: ${nota.version}`, '', parte.texto].join('\n')
           : `[${nota.id}] no tiene la sección "${opciones.seccion}". Secciones: ${partes.map((p) => p.titulo).join(' | ') || '(ninguna)'}.`,
       );
       continue;
     }
+    const cabecera = [...ficha(nota), ...(await dudas(nombre, grafo, nota)).map((d) => `Ojo: ${d}`)];
+    const pie = pieDeEnlaces(grafo, nota);
     if (opciones.breve) {
       const resumen = [...cabecera, '', nota.descripcion];
       if (partes.length) resumen.push(`Secciones: ${partes.map((p) => p.titulo).join(' | ')}`);
@@ -251,12 +275,20 @@ export async function leer(nombre: string, ids: string[], opciones: OpcionesLeer
       bloques.push(resumen.join('\n'));
       continue;
     }
-    bloques.push([...cabecera, '', nota.contenido, ...(pie.length ? ['', ...pie] : [])].join('\n'));
+    const cabe = maximo + sobra;
+    const cuerpo = recortarNota(nota.contenido, cabe, ids.length === 1 ? Math.max(0, opciones.desde ?? 0) : 0);
+    sobra = Math.max(0, cabe - cuerpo.length);
+    bloques.push([...cabecera, '', cuerpo, ...(pie.length ? ['', ...pie] : [])].join('\n'));
   }
 
   const texto = bloques.join('\n\n---\n\n');
   // una lectura breve no cuenta como uso: el refuerzo mide notas que de verdad se leyeron
-  if (leidas.length) await registrarActividad(nombre, opciones.breve ? 'buscar' : 'leer', leidas, { tokens: tokensDe(texto) });
+  if (leidas.length) {
+    await registrarActividad(nombre, opciones.breve ? 'buscar' : 'leer', leidas.map((n) => n.id), {
+      tokens: tokensDe(texto),
+      versiones: leidas.map((n) => n.version ?? ''),
+    });
+  }
   return texto;
 }
 
@@ -301,6 +333,8 @@ export interface EntradaNota {
   validoHasta?: string;
   relaciones?: Partial<Record<Relacion, string[]>>;
   origen?: string;
+  /** al actualizar: la versión que se leyó (sale en la ficha). Si otra sesión la cambió entre tanto, se unen los dos */
+  version?: string;
   /** escribe aunque ya exista una nota con casi el mismo título */
   forzar?: boolean;
 }
@@ -350,6 +384,7 @@ export function entradaDesdeTexto(texto: string): EntradaNota {
   };
   return {
     id: fm.id ? String(fm.id) : undefined,
+    version: fm.version ? String(fm.version) : undefined,
     titulo: String(fm.titulo),
     tipo: String(fm.tipo) as Tipo,
     descripcion: String(fm.descripcion),
@@ -381,14 +416,17 @@ function validarEntrada(entrada: EntradaNota): string {
   if (entrada.contenido.trim().length < CONTENIDO_MINIMO) {
     throw new ErrorNota(`La nota casi no tiene contenido. Escribe qué es y por qué importa (mínimo ${CONTENIDO_MINIMO} caracteres).`);
   }
-  const secretos = buscarSecretos(`${entrada.titulo}\n${descripcion}\n${entrada.contenido}`);
-  if (secretos.length) {
-    throw new ErrorNota(
-      `No se guardó: la nota parece traer un secreto (${secretos.slice(0, 3).join('; ')}; la línea 1 es el título y la 2 la descripción). ` +
-        'Un cerebro nunca guarda claves, tokens ni contraseñas: quítalo y escribe solo dónde vive (por ejemplo «en .env.local»).',
-    );
-  }
+  rechazarSecretos(`${entrada.titulo}\n${descripcion}\n${entrada.contenido}`);
   return descripcion;
+}
+
+function rechazarSecretos(texto: string): void {
+  const secretos = buscarSecretos(texto);
+  if (!secretos.length) return;
+  throw new ErrorNota(
+    `No se guardó: la nota parece traer un secreto (${secretos.slice(0, 3).join('; ')}; la línea 1 es el título y la 2 la descripción). ` +
+      'Un cerebro nunca guarda claves, tokens ni contraseñas: quítalo y escribe solo dónde vive (por ejemplo «en .env.local»).',
+  );
 }
 
 function armarNota(id: string, entrada: EntradaNota, descripcion: string, previa: Nota | undefined, estado: Estado): Nota {
@@ -423,71 +461,214 @@ async function despuesDeEscribir(nombre: string): Promise<void> {
   await respaldoDiario(nombre);
 }
 
-export async function escribir(nombre: string, entrada: EntradaNota): Promise<string> {
+/** Guarda la nota, la deja en el historial y en el registro, y devuelve la que quedó */
+async function guardarCambio(nombre: string, nota: Nota, mensaje: string): Promise<Nota> {
+  const guardada = await guardarNota(nombre, nota);
+  await commit(nombre, mensaje, [`notas/${nota.id}.md`]);
+  await registrarActividad(nombre, 'escribir', [nota.id], { versiones: [guardada.version ?? ''] });
+  await despuesDeEscribir(nombre);
+  return guardada;
+}
+
+/** La versión de la nota que esta sesión vio por última vez, si la vio */
+async function versionVista(nombre: string, id: string): Promise<string | undefined> {
+  const sesion = sesionActual();
+  if (!sesion) return undefined;
+  const eventos = await leerEventos(nombre);
+  for (let i = eventos.length - 1; i >= 0; i--) {
+    const e = eventos[i];
+    if (e.sesion !== sesion || !e.versiones || (e.accion !== 'leer' && e.accion !== 'escribir')) continue;
+    const k = e.notas.indexOf(id);
+    if (k >= 0 && e.versiones[k]) return e.versiones[k];
+  }
+  return undefined;
+}
+
+const iguales = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+/**
+ * Otra sesión cambió la nota después de que esta la leyó. Se parte de lo que las dos leyeron: lo que cambió cada una
+ * se conserva. Si tocaron los mismos renglones no se guarda nada y se devuelve lo que hay, para que decida quien escribe.
+ */
+async function unirConLaActual(nombre: string, actual: Nota, entrada: EntradaNota, version: string): Promise<EntradaNota> {
+  const texto = await textoDeVersion(nombre, actual.id, version);
+  let base: Nota | undefined;
+  try {
+    base = texto === undefined ? undefined : leerNota(actual.id, texto);
+  } catch {
+    // una versión que no se puede leer no sirve de base
+  }
+  const union = base && (await unirCambios(base.contenido, actual.contenido, entrada.contenido.trim()));
+  if (!base || !union || union.choques) {
+    throw new ErrorNota(
+      `No se guardó: otra sesión cambió [${actual.id}] después de que la leíste${union?.choques ? ', en los mismos renglones' : ''}. Así está ahora ` +
+        `(version: ${actual.version}); intégrala y vuelve a enviarla con esa \`version\`, o cambia solo tu parte con \`editar\`.\n\n${actual.contenido}`,
+    );
+  }
+  const suyo = <K extends 'titulo' | 'descripcion' | 'tags' | 'alias' | 'fuente'>(campo: K): EntradaNota[K] =>
+    (entrada[campo] === undefined || iguales(entrada[campo], base[campo]) ? actual[campo] : entrada[campo]) as EntradaNota[K];
+  return { ...entrada, contenido: union.texto.trim(), titulo: suyo('titulo') as string, descripcion: suyo('descripcion') as string, tags: suyo('tags'), alias: suyo('alias'), fuente: suyo('fuente') };
+}
+
+/** `enLote`: detrás vienen más notas, y los enlaces que falten se dicen al final */
+export async function escribir(nombre: string, entrada: EntradaNota, enLote = false): Promise<string> {
   await leerMeta(nombre);
-  const descripcion = validarEntrada(entrada);
+  validarEntrada(entrada);
 
   return conBloqueo(nombre, async () => {
     const { grafo } = await abrir(nombre);
-    const id = entrada.id ? slug(entrada.id) : slug(entrada.titulo);
+    const indice = indiceDeNotas(grafo.notas);
+    let id = entrada.id ? (resolverEnlace(grafo.notas, indice, entrada.id) ?? slug(entrada.id)) : idDeTitulo(entrada.titulo);
     if (!id) throw new ErrorNota('No se pudo sacar un id del título: usa letras o números.');
-    const previa = grafo.notas.get(id);
 
     // sin `id` no se actualiza: un título repetido no debe sobrescribir en silencio lo que ya se sabía
-    if (previa && !entrada.id && !entrada.forzar) {
-      throw new ErrorNota(
-        `No se guardó: ya existe [${id}] «${previa.titulo}». Léela primero (\`leer ${nombre} ${id}\`) y, para actualizarla, ` +
-          `agrega \`id: ${id}\` al frontmatter con el contenido completo que debe quedar. Si es otra idea, cambia el título.`,
-      );
-    }
-    // regla de admisión: una idea, una nota. Antes de crear otra, que no exista ya
-    if (!previa && !entrada.forzar) {
-      const gemela = [...grafo.notas.values()].find((n) => n.estado !== 'obsoleta' && parecidoDeTitulo(n.titulo, entrada.titulo) >= 0.8);
+    if (!entrada.id && !entrada.forzar) {
+      const mismoTitulo = grafo.notas.get(indice.get(slug(entrada.titulo)) ?? '');
+      const gemela =
+        mismoTitulo ?? [...grafo.notas.values()].find((n) => n.estado !== 'obsoleta' && parecidoDeTitulo(n.titulo, entrada.titulo) >= 0.8);
       if (gemela) {
         throw new ErrorNota(
-          `No se guardó: ya existe [${gemela.id}] «${gemela.titulo}», con casi el mismo título. ` +
-            `Si es la misma idea, actualízala agregando \`id: ${gemela.id}\` al frontmatter. Si de verdad es otra, cambia el título o repite con --forzar.`,
+          `No se guardó: ya existe [${gemela.id}] «${gemela.titulo}»${mismoTitulo ? '' : ', con casi el mismo título'}. ` +
+            `Si es la misma idea, agrégale lo nuevo con \`editar\` (id: ${gemela.id}). Si es otra, cambia el título.`,
         );
       }
     }
-
-    const nota = armarNota(id, entrada, descripcion, previa, entrada.estado ?? 'reciente');
-    await guardarNota(nombre, nota);
-
-    const notas = new Map(grafo.notas).set(id, nota);
-    const nuevo = construirGrafo(notas, nombresDeCerebros());
-    const rotos = nuevo.rotos.get(id) ?? [];
-    const conectada = salientesDe(nuevo, id).length > 0 || (nuevo.entrantes.get(id)?.length ?? 0) > 0;
-
-    await commit(nombre, `cerebro: ${previa ? 'actualiza' : 'agrega'} ${id}`, [`notas/${id}.md`]);
-    await registrarActividad(nombre, 'escribir', [id]);
-    await despuesDeEscribir(nombre);
-
-    const respuesta = [`${previa ? 'Actualizada' : 'Creada'} [${id}] en ${nombre} (${nota.estado}).`];
-    if (rotos.length) respuesta.push(`Enlaces que no existen: ${rotos.join(', ')}. Corrígelos o crea esas notas.`);
-    for (const ext of nuevo.externos.get(id) ?? []) {
-      const e = enlaceExterno(ext, nombresDeCerebros());
-      if (e && !(await cargarNotas(e.cerebro)).notas.has(slug(e.id))) respuesta.push(`[[${ext}]] apunta a una nota que no existe en ${e.cerebro}.`);
+    // dos títulos distintos pueden dar el mismo id corto
+    if (!entrada.id && grafo.notas.has(id)) {
+      const largo = slug(entrada.titulo);
+      for (let n = 2; grafo.notas.has(id); n++) id = n === 2 && !grafo.notas.has(largo) ? largo : `${idDeTitulo(entrada.titulo, 52)}-${n}`;
     }
-    const parecidas = buscarEnGrafo(nuevo, `${nota.titulo} ${nota.descripcion}`, { estricta: true, sinonimos: false }, 5);
-    const propio = parecidas.find((r) => r.id === id)?.puntaje ?? 0;
-    const cercanas = parecidas.filter((r) => r.id !== id);
-    if (!conectada) {
-      respuesta.push(
-        `Sin conexiones: quedó colgada del hub ${NOMBRE_TIPO[nota.tipo]}.` +
-          (cercanas.length ? ` Enlázala con [[id]] a alguna de: ${cercanas.slice(0, 4).map((r) => r.id).join(', ')}` : ''),
-      );
+
+    const previa = grafo.notas.get(id);
+    let final = entrada;
+    let unida = false;
+    if (previa && !entrada.forzar) {
+      const vista = entrada.version?.trim().slice(0, 10) || (await versionVista(nombre, id));
+      if (vista && vista !== previa.version) {
+        final = await unirConLaActual(nombre, previa, entrada, vista);
+        unida = true;
+      } else if (!vista && origenActual() === 'agente' && sesionActual()) {
+        throw new ErrorNota(
+          `No se guardó: esta sesión no ha leído [${id}], y escribirla la reemplaza entera. Así está ahora (version: ${previa.version}); ` +
+            `para cambiar una parte usa \`editar\`, y para reemplazarla envíala completa con esa \`version\`.\n\n${previa.contenido}`,
+        );
+      }
     }
-    // lo que más se le parece: si dice lo mismo sobra una; si dice lo contrario hay que resolverlo
-    const dobles = previa ? [] : cercanas.filter((r) => propio > 0 && r.puntaje >= 0.55 * propio).slice(0, 3);
-    if (dobles.length) {
-      respuesta.push(
-        `Se parece a: ${dobles.map((r) => r.id).join(', ')}. Léelas: si dicen lo mismo, fusiona en una; ` +
-          'si dicen lo contrario, no elijas tú: pregúntale al usuario y márcalo con `contradice: [id]`.',
-      );
-    }
-    respuesta.push(...avisosDeForma(nota.descripcion, nota.contenido));
+    const descripcion = validarEntrada(final);
+
+    const nota = await guardarCambio(nombre, armarNota(id, final, descripcion, previa, final.estado ?? 'reciente'), `cerebro: ${previa ? 'actualiza' : 'agrega'} ${id}`);
+    const nuevo = (await abrir(nombre)).grafo;
+    const respuesta = [`${previa ? 'Actualizada' : 'Creada'} [${id}] en ${nombre} (version: ${nota.version}).`];
+    if (unida) respuesta.push('Otra sesión la había cambiado entre tanto: quedaron los dos cambios.');
+    respuesta.push(...(await avisosAlGuardar(nombre, nuevo, nota, !previa, enLote)));
     return respuesta.join('\n');
+  });
+}
+
+/** Lo que quien acaba de guardar debe saber: enlaces que no llevan a nada, notas que quizá digan lo mismo, y la forma */
+async function avisosAlGuardar(nombre: string, grafo: Grafo, nota: Nota, esNueva: boolean, enLote = false): Promise<string[]> {
+  const avisos: string[] = [];
+  const rotos = grafo.rotos.get(nota.id) ?? [];
+  if (rotos.length && !enLote) avisos.push(`Enlaces que no llevan a ninguna nota: ${rotos.join(', ')}.`);
+  for (const ext of grafo.externos.get(nota.id) ?? []) {
+    const e = enlaceExterno(ext, nombresDeCerebros());
+    if (e && !(await cargarNotas(e.cerebro)).notas.has(slug(e.id))) avisos.push(`[[${ext}]] apunta a una nota que no existe en ${e.cerebro}.`);
+  }
+  if (esNueva) {
+    // lo que más se le parece: si dice lo mismo sobra una; si dice lo contrario hay que resolverlo
+    const parecidas = buscarEnGrafo(grafo, `${nota.titulo} ${nota.descripcion}`, { estricta: true, sinonimos: false }, 5);
+    const propio = parecidas.find((r) => r.id === nota.id)?.puntaje ?? 0;
+    const dobles = parecidas.filter((r) => r.id !== nota.id && propio > 0 && r.puntaje >= 0.55 * propio).slice(0, 3);
+    if (dobles.length) {
+      avisos.push(
+        `Se parece a ${dobles.map((r) => `[${r.id}] (${r.descripcion})`).join('; ')}. Si dicen lo mismo, basta una: pasa lo nuevo con \`editar\` y retira la otra con \`estado\`. ` +
+          'Si dicen lo contrario, lo decide el usuario.',
+      );
+    }
+  }
+  avisos.push(...avisosDeForma(nota.descripcion, nota.contenido));
+  return avisos;
+}
+
+/* ── Editar por partes ──────────────────────────────────────────────── */
+
+export interface CambiosDeNota {
+  /** reemplazos exactos: `de` debe estar una sola vez en la nota */
+  cambios?: { de: string; a: string }[];
+  /** texto que se suma al final de la nota, o al final de `seccion` */
+  agregar?: string;
+  seccion?: string;
+  descripcion?: string;
+  titulo?: string;
+  tags?: string[];
+  alias?: string[];
+  fuente?: string[];
+  validoHasta?: string;
+}
+
+function contar(texto: string, parte: string): number {
+  let veces = 0;
+  for (let i = texto.indexOf(parte); i >= 0; i = texto.indexOf(parte, i + parte.length)) veces++;
+  return veces;
+}
+
+/**
+ * Cambia solo una parte de la nota. No hay que haberla leído completa ni volver a escribirla: se aplica sobre lo que
+ * haya en ese momento, así que dos sesiones que tocan partes distintas no se estorban.
+ */
+export async function editar(nombre: string, pedido: string, c: CambiosDeNota): Promise<string> {
+  await leerMeta(nombre);
+  return conBloqueo(nombre, async () => {
+    const { grafo } = await abrir(nombre);
+    const id = resolverEnlace(grafo.notas, indiceDeNotas(grafo.notas), pedido);
+    const previa = id ? grafo.notas.get(id) : undefined;
+    if (!previa) {
+      const parecidas = buscarEnGrafo(grafo, pedido.replace(/-/g, ' '), {}, 3).map((r) => r.id);
+      throw new ErrorNota(`[${pedido}] no existe en ${nombre}.${parecidas.length ? ` Quizás: ${parecidas.join(', ')}.` : ''}`);
+    }
+    let contenido = previa.contenido;
+    for (const { de, a } of c.cambios ?? []) {
+      if (!de) throw new ErrorNota('Cada cambio lleva en `de` el texto que se reemplaza. Para sumar texto usa `agregar`.');
+      const veces = contar(contenido, de);
+      if (veces !== 1) {
+        throw new ErrorNota(
+          veces === 0
+            ? `No se guardó: «${de.slice(0, 80)}» no está tal cual en [${previa.id}]. Así está ahora:\n\n${recortarNota(contenido, 6000)}`
+            : `No se guardó: «${de.slice(0, 80)}» está ${veces} veces en [${previa.id}]. Incluye más texto alrededor para que sea una sola.`,
+        );
+      }
+      contenido = contenido.replace(de, () => a);
+    }
+    if (c.agregar?.trim()) {
+      const nuevo = c.agregar.trim();
+      if (c.seccion) {
+        const buscada = slug(c.seccion);
+        const partes = secciones(contenido);
+        const parte = partes.find((p) => slug(p.titulo) === buscada) ?? partes.find((p) => p.titulo && slug(p.titulo).includes(buscada));
+        if (!parte) throw new ErrorNota(`[${previa.id}] no tiene la sección "${c.seccion}". Secciones: ${partes.map((p) => p.titulo).filter(Boolean).join(' | ') || '(ninguna)'}.`);
+        contenido = contenido.replace(parte.texto, () => `${parte.texto}\n${/^[-*\d]/.test(nuevo) ? '' : '\n'}${nuevo}`);
+      } else contenido = `${contenido.trimEnd()}\n${/^[-*]/.test(nuevo) && /\n[-*] [^\n]*$/.test(`\n${contenido.trimEnd()}`) ? '' : '\n'}${nuevo}`;
+    }
+    const entrada: EntradaNota = {
+      ...previa,
+      relaciones: previa.relaciones,
+      titulo: c.titulo?.trim() || previa.titulo,
+      descripcion: c.descripcion ?? previa.descripcion,
+      contenido,
+      tags: c.tags ?? previa.tags,
+      alias: c.alias ? [...new Set([...(previa.alias ?? []), ...c.alias])] : previa.alias,
+      fuente: c.fuente ?? previa.fuente,
+      validoHasta: c.validoHasta ?? previa.validoHasta,
+      verificado: hoy(),
+    };
+    if (iguales([entrada.contenido, entrada.descripcion, entrada.titulo, entrada.tags, entrada.alias, entrada.fuente, entrada.validoHasta], [previa.contenido, previa.descripcion, previa.titulo, previa.tags, previa.alias, previa.fuente, previa.validoHasta])) {
+      throw new ErrorNota('No hay nada que cambiar: envía `cambios`, `agregar` o un campo nuevo.');
+    }
+    // una nota vieja puede tener una descripción más larga que el tope de hoy: eso no impide corregirle otra parte
+    const descripcion = c.descripcion === undefined ? (rechazarSecretos(`${entrada.titulo}\n${entrada.descripcion}\n${contenido}`), previa.descripcion) : validarEntrada(entrada);
+    const nota = await guardarCambio(nombre, armarNota(previa.id, entrada, descripcion, previa, previa.estado === 'obsoleta' ? 'reciente' : previa.estado), `cerebro: edita ${previa.id}`);
+    const nuevo = (await abrir(nombre)).grafo;
+    return [`Editada [${previa.id}] en ${nombre} (version: ${nota.version}).`, ...(await avisosAlGuardar(nombre, nuevo, nota, false))].join('\n');
   });
 }
 
@@ -496,8 +677,8 @@ export async function escribir(nombre: string, entrada: EntradaNota): Promise<st
 const SEPARADOR_NOTAS = /^={3,}\s*$/m;
 
 /**
- * Sin hooks, guardar lo aprendido depende de que el agente lo haga antes de terminar. `cerrar` sin texto dice qué
- * revisar; con texto, guarda varias notas de una vez (separadas por una línea ===), todas como recientes.
+ * Antes de terminar una sesión. Sin texto dice qué vale la pena guardar y qué se guardó ya; con texto, guarda varias
+ * notas de una vez (separadas por una línea ===).
  */
 export async function cerrar(nombre: string, texto: string): Promise<string> {
   await leerMeta(nombre);
@@ -505,18 +686,13 @@ export async function cerrar(nombre: string, texto: string): Promise<string> {
     const sesion = sesionActual();
     const propias = (await leerEventos(nombre)).filter((e) => e.accion === 'escribir' && sesion && e.sesion === sesion).flatMap((e) => e.notas);
     return [
-      `Cierre de sesión en ${nombre}. ${propias.length ? `Ya guardaste en esta sesión: ${[...new Set(propias)].join(', ')}.` : 'En esta sesión no has guardado nada.'}`,
+      propias.length ? `Esta sesión ya guardó en ${nombre}: ${[...new Set(propias)].join(', ')}.` : `Esta sesión no ha guardado nada en ${nombre}.`,
       '',
-      'Repasa la sesión y guarda SOLO lo que una sesión futura necesitaría y no puede sacar del repositorio:',
-      '- una decisión y su porqué (incluidas las alternativas que se descartaron);',
-      '- algo no obvio que costó descubrir (una trampa, una causa raíz, un límite);',
-      '- una preferencia o corrección del usuario sobre cómo trabajar;',
-      '- en qué quedó el trabajo, si se retomará.',
+      'Sirve a una sesión futura lo que no se puede sacar del repositorio: una decisión con su porqué y lo que se descartó, algo que costó ' +
+        'descubrir (una trampa, una causa, un límite), una preferencia o corrección del usuario, y en qué quedó un trabajo que se retomará. ' +
+        'Lo que el código o el historial ya dicen no hace falta. Si no hay nada así, no se guarda nada.',
       '',
-      'No guardes: lo que el código o el historial de git ya dicen, pasos intermedios, ni nada que no sobreviva a esta semana.',
-      'Antes de escribir cada una, `buscar` por si ya existe: si existe, actualízala con su `id`.',
-      '',
-      `Para guardar varias de una vez, envíalas a \`cerrar ${nombre}\` por la entrada estándar, separadas por una línea ===:`,
+      'Si ya hay una nota del tema, se le agrega con `editar`. Las nuevas se pueden enviar juntas a `cerrar`, separadas por una línea ===:',
       '',
       FORMATO_NOTA,
       '===',
@@ -524,22 +700,27 @@ export async function cerrar(nombre: string, texto: string): Promise<string> {
       'titulo: …',
       '---',
       '…',
-      '',
-      'Si no hay nada que valga la pena, no escribas nada: una memoria vale por lo que deja fuera.',
     ].join('\n');
   }
   const partes = texto.split(SEPARADOR_NOTAS).map((p) => p.trim()).filter(Boolean);
   const lineas: string[] = [];
+  const ids: string[] = [];
   let guardadas = 0;
   for (const [i, parte] of partes.entries()) {
     try {
-      lineas.push(await escribir(nombre, { ...entradaDesdeTexto(parte), estado: 'reciente' }));
+      const r = await escribir(nombre, { ...entradaDesdeTexto(parte), estado: 'reciente' }, true);
+      lineas.push(r);
+      ids.push(/\[([a-z0-9-]+)\]/.exec(r)?.[1] ?? '');
       guardadas++;
     } catch (e) {
       lineas.push(`Nota ${i + 1} no guardada: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
-  lineas.push('', `${guardadas} de ${partes.length} notas guardadas como recientes en ${nombre}. Quedan sin revisar hasta que se consoliden.`);
+  // unas se enlazan con otras del mismo lote: solo al final se sabe cuáles no llevan a nada
+  const { rotos } = (await abrir(nombre)).grafo;
+  const faltan = [...new Set(ids.flatMap((id) => rotos.get(id) ?? []))];
+  if (faltan.length) lineas.push(`Enlaces que no llevan a ninguna nota: ${faltan.join(', ')}.`);
+  lineas.push('', `${guardadas} de ${partes.length} notas guardadas en ${nombre}.`);
   return lineas.join('\n');
 }
 
@@ -598,9 +779,9 @@ export async function cambiarEstado(nombre: string, ids: string[], estado: Estad
         estado,
         fusionadaEn: estado === 'obsoleta' ? fusionadaEn : undefined,
         actualizado: hoy(),
-        // consolidar es revisar: la nota queda verificada hoy y sin marca de duda
+        // consolidar es confirmar: la nota vale desde hoy, y si había vencido deja de tener fecha
         verificado: estado === 'consolidada' ? hoy() : nota.verificado,
-        revisar: estado === 'consolidada' ? undefined : nota.revisar,
+        validoHasta: estado === 'consolidada' && vencida(nota) ? undefined : nota.validoHasta,
       });
       cambiadas.push(id);
     }

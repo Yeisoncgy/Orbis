@@ -22,8 +22,8 @@ const RELACIONES: [Relacion, string][] = [
 ];
 
 const ESTADOS: [Estado, string, string][] = [
-  ['consolidada', 'Revisada', 'La das por cierta'],
-  ['reciente', 'Sin revisar', 'Queda pendiente'],
+  ['consolidada', 'Confirmada', 'La das por cierta hoy'],
+  ['reciente', 'Normal', 'Como la deja un agente'],
   ['obsoleta', 'Retirada', 'Se oculta, no se borra'],
 ];
 
@@ -63,7 +63,7 @@ const desdeNota = (n: NotaApi, b: Partial<Formulario> = {}): Campos =>
     alias: n.alias,
     fuente: n.fuente,
     validoHasta: n.validoHasta,
-    // quien edita a mano una nota sin revisar la está revisando
+    // quien edita a mano una nota la está confirmando
     estado: n.estado === 'reciente' ? 'consolidada' : n.estado,
     relaciones: n.relaciones,
     ...b,
@@ -148,6 +148,7 @@ function Hoja({
   const [error, setError] = useState<string>();
   const [avisos, setAvisos] = useState<string[]>([]);
   const [idGuardado, setIdGuardado] = useState(pedido.id);
+  const [version, setVersion] = useState<string>();
   const [vista, setVista] = useState<'ambas' | 'escribir' | 'ver'>('ambas');
   const area = useRef<HTMLTextAreaElement>(null);
   const tituloRef = useRef<HTMLInputElement>(null);
@@ -156,6 +157,7 @@ function Hoja({
   useEffect(() => {
     if (original && !listo) {
       const base = desdeNota(original);
+      setVersion(original.version);
       // fundir: lo nuevo de la otra nota se agrega al final para integrarlo a mano
       if (pedido.borrador?.contenido) base.contenido = `${base.contenido}\n\n${pedido.borrador.contenido}`;
       setC(base);
@@ -230,6 +232,7 @@ function Hoja({
 
   const formulario = (): Formulario => ({
     id: idGuardado,
+    version,
     titulo: c.titulo,
     tipo: c.tipo,
     descripcion: c.descripcion,
@@ -255,6 +258,7 @@ function Hoja({
       void cliente.invalidateQueries({ queryKey: ['nota', cerebro] });
       void cliente.invalidateQueries({ queryKey: ['historial', cerebro] });
       setIdGuardado(id);
+      setVersion(/version: ([0-9a-f]{10})/.exec(r.mensaje)?.[1]);
       setTocado(false);
       avisar(pedido.fusionar ? `Fundida y guardada: ${c.titulo}` : `${/^Creada/.test(r.mensaje) ? 'Creada' : 'Guardada'}: ${c.titulo}`);
       if (r.avisos.length) {

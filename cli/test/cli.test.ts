@@ -8,8 +8,9 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const CLI = join(dirname(fileURLToPath(import.meta.url)), '..', 'cerebro.ts');
+const { CLAUDECODE: _, CLAUDE_CODE_SESSION_ID: __, ...ambiente } = process.env;
 const env = {
-  ...process.env,
+  ...ambiente,
   CEREBRO_RAIZ: mkdtempSync(join(tmpdir(), 'cerebro-cli-')),
   CEREBRO_RESPALDO: mkdtempSync(join(tmpdir(), 'cerebro-cli-respaldo-')),
 };
@@ -40,13 +41,13 @@ test('crea un cerebro, guarda una nota por la entrada estándar y la encuentra',
   assert.match(cerebro(['crear', 'demo', 'Cerebro de demostración del CLI']).salida, /Cerebro "demo" creado/);
   const r = cerebro(['escribir', 'demo'], NOTA);
   assert.equal(r.codigo, 0, r.error);
-  assert.match(r.salida, /Creada \[cache-de-consultas-con-vencimiento-corto\] en demo \(reciente\)/);
+  assert.match(r.salida, /Creada \[cache-de-consultas-con-vencimiento-corto\] en demo/);
   // el YAML con dos puntos dentro de la descripción no rompe la nota
   assert.match(cerebro(['mapa', 'demo']).salida, /Las consultas se guardan 10 minutos: antes no vencían/);
   assert.match(cerebro(['buscar', 'demo', 'cache', 'ttl']).salida, /\[cache-de-consultas-con-vencimiento-corto\]/);
   const breve = cerebro(['leer', 'demo', 'cache-de-consultas-con-vencimiento-corto', '--breve']).salida;
   assert.match(breve, /Fuente: src\/cache\.ts/);
-  assert.match(breve, /SIN REVISAR/);
+  assert.doesNotMatch(breve, /sin revisar/i);
   assert.match(cerebro(['listar']).salida, /- demo: Cerebro de demostración del CLI\nViven en /);
 });
 
@@ -61,7 +62,7 @@ test('cada error dice cómo corregirlo y sale con código 1', () => {
     [['leer', 'demo'], '', /Falta al menos un id/],
     [['estado', 'demo', 'archivada', 'x'], '', /Estado no válido: "archivada"\. Usa uno de: reciente, consolidada, obsoleta/],
     [['escribir', 'demo'], 'sin frontmatter', /debe llegar por la entrada estándar con este formato/],
-    [['escribir', 'demo'], NOTA, /ya existe \[cache-de-consultas-con-vencimiento-corto\].*agrega `id:/s],
+    [['escribir', 'demo'], NOTA, /ya existe \[cache-de-consultas-con-vencimiento-corto\].*`editar`/s],
     [['escribir', 'demo'], NOTA.replace('tipo: decision', 'tipo: idea').replace('Caché', 'Otra caché distinta'), /Tipo no válido: "idea"/],
     [['crear', 'Con Mayúsculas', 'una descripción válida'], '', /Nombre de cerebro no válido.*minúsculas/],
     [['importar', 'demo', 'no-hay.json'], '', /No se pudo leer no-hay\.json como JSON/],
@@ -74,13 +75,24 @@ test('cada error dice cómo corregirlo y sale con código 1', () => {
   }
 });
 
-test('cerrar guarda varias notas y consolidar las propone', () => {
+test('cerrar guarda varias notas de una vez, y quedan en el historial', () => {
   const lote = `${NOTA.replace('Caché de consultas con vencimiento corto', 'Los pedidos se numeran por año').replace('alias: [cache ttl]\n', '')}===\n${NOTA.replace('Caché de consultas con vencimiento corto', 'El panel solo se abre desde la oficina').replace('alias: [cache ttl]\n', '')}`;
   const r = cerebro(['cerrar', 'demo'], lote);
   assert.equal(r.codigo, 0, r.error);
-  assert.match(r.salida, /2 de 2 notas guardadas como recientes/);
-  assert.match(cerebro(['consolidar', 'demo']).salida, /3 notas sin revisar/);
+  assert.match(r.salida, /2 de 2 notas guardadas/);
+  assert.match(cerebro(['consolidar', 'demo']).salida, /Nada que juntar ni que decidir/);
   assert.match(cerebro(['estado', 'demo', 'consolidada', 'los-pedidos-se-numeran-por-ano']).salida, /Marcadas consolidada/);
-  assert.match(cerebro(['verificar', 'demo']).salida, /Sin revisar \(2\)/);
+  assert.doesNotMatch(cerebro(['verificar', 'demo']).salida, /Sin revisar/);
   assert.match(cerebro(['historial', 'demo']).salida, /agrega los-pedidos-se-numeran-por-ano/);
+});
+
+test('editar cambia una parte sin volver a escribir la nota', () => {
+  const id = 'los-pedidos-se-numeran-por-ano';
+  assert.match(cerebro(['editar', 'demo', id], 'El contador vuelve a cero cada primero de enero.').salida, /Editada \[los-pedidos-se-numeran-por-ano\]/);
+  const json = JSON.stringify({ cambios: [{ de: 'cada primero de enero', a: 'cada 1 de enero' }] });
+  assert.equal(cerebro(['editar', 'demo', id, '--descripcion', 'Cada año empieza la numeración de pedidos'], json).codigo, 0);
+  const nota = cerebro(['leer', 'demo', id]).salida;
+  assert.match(nota, /porque\*\* la caché[\s\S]*vuelve a cero cada 1 de enero\./);
+  assert.match(cerebro(['buscar', 'demo', 'numeración', 'pedidos']).salida, /Cada año empieza la numeración/);
+  assert.match(cerebro(['editar', 'demo', id], '{"cambios":[{"de":"esto no está","a":"x"}]}').error, /no está tal cual[\s\S]*vuelve a cero/);
 });

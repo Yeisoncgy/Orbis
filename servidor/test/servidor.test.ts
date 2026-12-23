@@ -41,8 +41,8 @@ after(() => {
 });
 
 test('entrega cerebros, grafo, nota y búsqueda', async () => {
-  const cerebros = (await (await fetch(`${BASE}/api/cerebros`)).json()) as { nombre: string; notas: number; recientes: number }[];
-  assert.deepEqual(cerebros.map((c) => [c.nombre, c.notas, c.recientes]), [['visible', 1, 1]]);
+  const cerebros = (await (await fetch(`${BASE}/api/cerebros`)).json()) as { nombre: string; notas: number; porDecidir: number }[];
+  assert.deepEqual(cerebros.map((c) => [c.nombre, c.notas, c.porDecidir]), [['visible', 1, 0]]);
   const grafo = (await (await fetch(`${BASE}/api/cerebros/visible/grafo`)).json()) as { nodos: { id: string }[]; rotos: number };
   assert.equal(grafo.nodos[0].id, 'nota-de-ejemplo');
   assert.equal(grafo.rotos, 1);
@@ -93,17 +93,17 @@ test('una escritura exige mismo origen, JSON y el token del proceso', async () =
 });
 
 test('captura, diario, estado, historial y volver a una versión', async () => {
-  const captura = (await (await enviar('/capturar', { texto: 'Llamar a Luis' })).json()) as { id: string };
-  assert.equal(captura.id, 'llamar-a-luis');
+  const captura = (await (await enviar('/capturar', { texto: 'Llamar a Ana' })).json()) as { id: string };
+  assert.equal(captura.id, 'llamar-a-ana');
   const hoy = new Date();
   const fecha = `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, '0')}-${String(hoy.getDate()).padStart(2, '0')}`;
   assert.equal((await enviar('/diario', { fecha, texto: 'Hoy dejé lista la edición desde Orbis y probé el diario.' })).status, 200);
   const dia = (await (await fetch(`${BASE}/api/cerebros/visible/bitacora?fecha=${fecha}`)).json()) as { diario?: { contenido: string }; sesiones: { persona: boolean }[]; notas: { id: string }[] };
   assert.match(dia.diario?.contenido ?? '', /edición desde Orbis/);
   assert.ok(dia.sesiones.some((s) => s.persona));
-  assert.ok(dia.notas.some((n) => n.id === 'llamar-a-luis'));
+  assert.ok(dia.notas.some((n) => n.id === 'llamar-a-ana'));
 
-  assert.equal((await enviar('/estado', { ids: ['llamar-a-luis'], estado: 'consolidada' })).status, 200);
+  assert.equal((await enviar('/estado', { ids: ['llamar-a-ana'], estado: 'consolidada' })).status, 200);
   const nota = { id: 'nota-escrita-a-mano', titulo: 'Nota escrita a mano', tipo: 'decision', descripcion: 'Segunda versión', contenido: 'Texto cambiado en la segunda versión, con más detalle.' };
   assert.equal((await enviar('/notas', nota)).status, 200);
   const versiones = (await (await fetch(`${BASE}/api/cerebros/visible/notas/nota-escrita-a-mano/historial`)).json()) as { hash: string; autor: string }[];
@@ -121,7 +121,7 @@ test('captura, diario, estado, historial y volver a una versión', async () => {
 test('decisiones en el tiempo y resumen de la semana', async () => {
   const lista = (await (await fetch(`${BASE}/api/cerebros/visible/decisiones`)).json()) as { id: string }[];
   assert.ok(lista.some((d) => d.id === 'nota-escrita-a-mano'));
-  const resumen = (await (await fetch(`${BASE}/api/cerebros/visible/resumen`)).json()) as { tuyas: { id: string }[]; sinRevisar: unknown[] };
+  const resumen = (await (await fetch(`${BASE}/api/cerebros/visible/resumen`)).json()) as { tuyas: { id: string }[]; porDecidir: unknown[] };
   assert.ok(resumen.tuyas.some((n) => n.id === 'nota-escrita-a-mano'));
-  assert.ok(Array.isArray(resumen.sinRevisar));
+  assert.ok(Array.isArray(resumen.porDecidir));
 });

@@ -53,7 +53,12 @@ test('se presenta con su versión de protocolo, instrucciones y herramientas mar
   const herramientas = (r.get(1)?.result as { tools: { name: string; annotations: { readOnlyHint: boolean } }[] }).tools;
   const por = new Map(herramientas.map((h) => [h.name, h.annotations.readOnlyHint]));
   for (const n of ['cerebros', 'mapa', 'buscar', 'leer', 'vecinos', 'verificar', 'consolidar']) assert.equal(por.get(n), true, n);
-  for (const n of ['escribir', 'cerrar', 'estado']) assert.equal(por.get(n), false, n);
+  for (const n of ['escribir', 'editar', 'cerrar', 'estado']) assert.equal(por.get(n), false, n);
+  // las de casi toda sesión se cargan de entrada; las demás, cuando hagan falta
+  const aLaMano = (herramientas as { name: string; _meta?: Record<string, unknown> }[]).filter((h) => h._meta?.['anthropic/alwaysLoad']).map((h) => h.name);
+  assert.deepEqual(aLaMano, ['buscar', 'leer', 'escribir', 'editar']);
+  assert.match(inicio.instructions, /el de este proyecto: demo/);
+  assert.ok(inicio.instructions.length < 4096);
 });
 
 test('escribe, busca y lee usando el cerebro del proyecto sin nombrarlo', () => {
@@ -73,7 +78,7 @@ Se eligió **porque** publicar a mano dejaba versiones viejas en producción.
   ]);
   assert.match(textoDe(r.get(1)), /Creada \[despliegue-desde-la-rama-principal\] en demo/);
   assert.match(textoDe(r.get(2)), /\[despliegue-desde-la-rama-principal\]/);
-  assert.match(textoDe(r.get(3)), /SIN REVISAR/);
+  assert.match(textoDe(r.get(3)), /Cada commit en main se publica solo/);
   assert.match(textoDe(r.get(4)), /demo ← este proyecto/);
   assert.deepEqual((r.get(5)?.result as { resources: { uri: string }[] }).resources.map((x) => x.uri), ['cerebro://demo/mapa']);
 });
@@ -90,4 +95,17 @@ test('los errores de uso vuelven como resultado con isError; lo desconocido, com
   assert.match(textoDe(r.get(2)), /Falta `ids`/);
   assert.equal(r.get(3)?.error?.code, -32602);
   assert.equal(r.get(4)?.error?.code, -32601);
+});
+
+test('una nota por campos, y luego un cambio por partes', () => {
+  const r = sesion([
+    llamar('escribir', { titulo: 'Los precios van en pesos', tipo: 'decision', descripcion: 'La web muestra pesos colombianos', contenido: 'Se muestran pesos **porque** los clientes son de Colombia.\n\n## Dónde\n- En la portada', tags: ['precios'] }),
+    llamar('editar', { id: 'los-precios-van-en-pesos', agregar: '- En el carrito', seccion: 'Dónde', cambios: [{ de: 'los clientes son', a: 'casi todos los clientes son' }] }),
+    llamar('buscar', { consulta: 'precios pesos', abrir: 1 }),
+    llamar('editar', { id: 'los-precios-van-en-pesos', cambios: [{ de: 'algo que no está', a: 'x' }] }),
+  ]);
+  assert.match(textoDe(r.get(1)), /Creada \[los-precios-van-en-pesos\]/);
+  assert.match(textoDe(r.get(2)), /Editada \[los-precios-van-en-pesos\]/);
+  assert.match(textoDe(r.get(3)), /casi todos los clientes son[\s\S]*- En la portada\n- En el carrito/);
+  assert.equal(r.get(4)?.result?.isError, true);
 });

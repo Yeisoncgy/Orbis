@@ -1,11 +1,12 @@
-// Revisión diaria (la corre un temporizador de systemd): aprende alias, comprueba las rutas contra el repositorio,
-// verifica, propone consolidar y podar, y deja el resultado en `.revision.json` para que Orbis lo muestre. Además
-// copia los cerebros a cualquier memoria USB o disco externo conectado que tenga una carpeta `Orbis-respaldo`.
+// Revisión diaria (la corre launchd o systemd): aprende alias, comprueba las rutas contra el repositorio, verifica, dice
+// qué juntar y qué podar, y deja el resultado en `.revision.json` para que Orbis lo muestre. Además guarda en el
+// historial lo que haya quedado suelto y copia los cerebros a cualquier memoria USB o disco externo conectado que tenga
+// una carpeta `Orbis-respaldo`.
 import { existsSync } from 'node:fs';
 import { cp, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import { join } from 'node:path';
-import { leerMeta, listarCerebros, raiz, respaldoDiario, rutaCerebro } from './almacen.ts';
+import { guardarSueltos, leerMeta, listarCerebros, raiz, respaldoDiario, rutaCerebro } from './almacen.ts';
 import { aprenderAlias } from './contexto.ts';
 import { comprobar, consolidar, podar, verificar } from './mantenimiento.ts';
 import { hoy } from './nota.ts';
@@ -35,11 +36,12 @@ async function seguro(tarea: () => Promise<string>): Promise<string> {
 export async function revisar(nombre: string, respaldoExterno?: string): Promise<Revision> {
   const meta = await leerMeta(nombre);
   await respaldoDiario(nombre);
+  await guardarSueltos(nombre).catch(() => 0);
   const alias = await aprenderAlias(nombre).catch(() => []);
   const r: Revision = {
     fecha: new Date().toISOString(),
     alias: alias.map((a) => `${a.id} ← "${a.alias}"`),
-    comprobar: meta.repo && existsSync(meta.repo) ? await seguro(() => comprobar(nombre, undefined, true)) : undefined,
+    comprobar: meta.repo && existsSync(meta.repo) ? await seguro(() => comprobar(nombre)) : undefined,
     verificar: await seguro(() => verificar(nombre)),
     consolidar: await seguro(() => consolidar(nombre)),
     podar: await seguro(() => podar(nombre)),
@@ -54,7 +56,8 @@ export async function revisar(nombre: string, respaldoExterno?: string): Promise
 /** Discos externos montados (memorias USB, discos) que tienen la carpeta Orbis-respaldo. */
 export async function destinosExternos(): Promise<string[]> {
   const usuario = userInfo().username;
-  const bases = process.env.CEREBRO_DISCOS ? process.env.CEREBRO_DISCOS.split(':') : [join('/media', usuario), join('/run/media', usuario)];
+  // el Mac monta los discos en /Volumes; Linux, en una de las otras dos
+  const bases = process.env.CEREBRO_DISCOS ? process.env.CEREBRO_DISCOS.split(':') : ['/Volumes', join('/media', usuario), join('/run/media', usuario)];
   const destinos: string[] = [];
   for (const base of bases) {
     for (const disco of await readdir(base).catch(() => [] as string[])) {
@@ -79,7 +82,7 @@ export async function respaldarEnDiscos(): Promise<string> {
       await cp(rutaCerebro(c.nombre), join(dia, c.nombre), {
         recursive: true,
         force: true,
-        filter: (origen) => !/[\\/](\.bloqueo|\.indice\.json)$/.test(origen),
+        filter: (origen) => !/[\\/](\.bloqueo|\.indice(-\d+)?\.json)$/.test(origen),
       });
     }
     const dias = (await readdir(destino)).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();

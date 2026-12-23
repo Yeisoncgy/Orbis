@@ -42,6 +42,8 @@ export interface Formulario {
   validoHasta?: string;
   estado?: Estado;
   relaciones?: Partial<Record<Relacion, string[]>>;
+  /** la que se abrió: si un agente cambió la nota entre tanto, se unen los dos cambios */
+  version?: string;
   forzar?: boolean;
 }
 

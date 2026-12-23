@@ -7,7 +7,17 @@ export function idHub(tipo: string): string {
 
 export function resolverEnlace(notas: Map<string, Nota>, indice: Map<string, string>, destino: string): string | undefined {
   if (notas.has(destino)) return destino;
-  return indice.get(slug(destino));
+  const s = slug(destino);
+  const exacto = indice.get(s);
+  if (exacto || s.length < 24) return exacto;
+  // un id largo copiado a medias, o un título completo cuyo id se cortó: vale si apunta a una sola nota
+  let unico: string | undefined;
+  for (const [clave, id] of indice) {
+    if (clave.length < 24 || !(clave.startsWith(s) || s.startsWith(clave)) || id === unico) continue;
+    if (unico) return undefined;
+    unico = id;
+  }
+  return unico;
 }
 
 export function indiceDeNotas(notas: Map<string, Nota>): Map<string, string> {

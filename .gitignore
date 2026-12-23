@@ -3,3 +3,5 @@ dist/
 *.tmp
 # bocetos de diseño: usan datos de cerebros reales
 diseno/
+# notas de quien trabaja en este equipo: cada quien tiene las suyas
+CLAUDE.local.md

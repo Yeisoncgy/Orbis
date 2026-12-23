@@ -5,8 +5,9 @@ import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { leerEventos, leerMeta, rutaCerebro, type Evento } from './almacen.ts';
+import { historialAlDia, leerEventos, leerMeta, rutaCerebro, type Evento } from './almacen.ts';
 import { abrir, escribir, type EntradaNota } from './consultas.ts';
+import { pendientesDe } from './mantenimiento.ts';
 import { ErrorNota, hoy, leerNota, slug, vencida } from './nota.ts';
 import type { Autor, Bitacora, Decision, FichaCorta, NotaDelDia, Resumen, Revision, SesionDelDia, Version } from './edicion-tipos.ts';
 import { ESTADOS, RELACIONES, TIPOS, type Estado, type Nota, type Relacion, type Tipo } from './tipos.ts';
@@ -65,6 +66,7 @@ export function entradaDesdeFormulario(datos: Record<string, unknown>): EntradaN
     estado,
     alias: listaDe(datos.alias),
     fuente: listaDe(datos.fuente),
+    version: typeof datos.version === 'string' ? datos.version : undefined,
     validoHasta: fechaDe(datos.validoHasta),
     relaciones,
     forzar: datos.forzar === true,
@@ -169,6 +171,7 @@ function autorDe(fecha: string, mensaje: string, eventos: Evento[]): Pick<Versio
 export async function versionesDeNota(nombre: string, id: string, cuantas = 40): Promise<Version[]> {
   await leerMeta(nombre);
   const dir = rutaCerebro(nombre);
+  await historialAlDia(nombre);
   if (!existsSync(join(dir, '.git'))) return [];
   const salida = await git(dir, ['log', `-n${cuantas}`, '--format=%H%x1f%h%x1f%aI%x1f%s', '--', `notas/${slug(id)}.md`]);
   if (!salida) return [];
@@ -188,6 +191,7 @@ const HASH = /^[0-9a-f]{7,40}$/;
 export async function notaEnVersion(nombre: string, id: string, hash: string): Promise<Nota> {
   if (!HASH.test(hash)) throw new ErrorNota('Versión no válida.');
   const ruta = `notas/${slug(id)}.md`;
+  await historialAlDia(nombre);
   const crudo = await git(rutaCerebro(nombre), ['show', `${hash}:${ruta}`]);
   if (crudo === undefined) throw new ErrorNota(`La nota [${id}] no existía en esa versión.`);
   return leerNota(slug(id), crudo);
@@ -372,11 +376,17 @@ export async function resumenSemanal(nombre: string, dias = 7): Promise<Resumen>
     hasta,
     aprendido: enVentana.filter((n) => n.origen === 'agente').map((n) => ficha(n)),
     tuyas: enVentana.filter((n) => n.origen === 'persona').map((n) => ficha(n)),
-    sinRevisar: vivas.filter((n) => n.estado === 'reciente').sort(recientes).map((n) => ficha(n)),
+    porDecidir: pendientesDe(grafo)
+      .filter((p) => p.motivo === 'repetida' || p.motivo === 'reemplazada')
+      .flatMap((p) => {
+        const n = grafo.notas.get(p.id);
+        const otra = grafo.notas.get(p.otra ?? '');
+        return n && otra ? [ficha(n, `${p.motivo === 'repetida' ? 'parece la misma que' : 'la reemplaza'} «${otra.titulo}»`)] : [];
+      }),
     porComprobar: vivas
-      .filter((n) => n.revisar || vencida(n))
+      .filter((n) => vencida(n))
       .sort(recientes)
-      .map((n) => ficha(n, n.revisar ?? `vencida desde el ${n.validoHasta}`)),
+      .map((n) => ficha(n, `vencida desde el ${n.validoHasta}`)),
     choques,
     uso: {
       sesiones: new Set(eventos.map((e) => e.sesion ?? `p${e.pid}`)).size,

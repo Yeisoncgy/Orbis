@@ -1,5 +1,6 @@
-// Servidor local de la app visual. Solo 127.0.0.1. Lee con GET; escribe solo con POST desde la propia app
-// (mismo origen, token de este proceso y JSON), siempre a través del núcleo y con commit en el git del cerebro.
+// El motor de Orbis: un solo proceso, solo en 127.0.0.1, que tiene los cerebros en memoria. Atiende a los agentes de
+// todas las sesiones (servidor/agentes.ts) y sirve la ventana. La ventana lee con GET y escribe solo con POST desde la
+// propia app (mismo origen, token de este proceso y JSON), siempre a través del núcleo y con commit en el git del cerebro.
 //   node servidor/servidor.ts [--abrir]
 // El único proceso que lanza es el navegador predeterminado (explorer.exe o xdg-open <url>) con --abrir.
 import { execFile } from 'node:child_process';
@@ -9,30 +10,35 @@ import { open, readFile, stat } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { dirname, extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { leerEventos, leerUso, listarCerebros, leerMeta, raiz, rutaCerebro } from '../core/src/almacen.ts';
+import { encenderMemoriaViva, guardarSueltos, leerEventos, leerUso, listarCerebros, leerMeta, mapaAjeno, raiz, rutaCerebro, terminarPendientes } from '../core/src/almacen.ts';
+import { limpiarEstados } from '../cli/hooks.ts';
+import { enLlamada } from '../core/src/llamada.ts';
 import { PRESUPUESTO_MAPA, textoMapa } from '../core/src/mapa.ts';
-import { abrir, cambiarEstado, escribir, puntuar } from '../core/src/consultas.ts';
+import { abrir, cambiarEstado, escribir, puntuar, regenerarMapa } from '../core/src/consultas.ts';
 import { bitacora, capturar, decisiones, entradaDesdeFormulario, escribirDiario, idDeRespuesta, notaEnVersion, PROYECTO_PERSONA, restaurarVersion, resumenSemanal, versionesDeNota } from '../core/src/edicion.ts';
 import { indiceDeNotas, resolverEnlace, salientesDe } from '../core/src/grafo.ts';
-import { parecidasA } from '../core/src/mantenimiento.ts';
+import { dudas } from '../core/src/confianza.ts';
+import { parecidasA, pendientesDe } from '../core/src/mantenimiento.ts';
 import { ErrorNota, slug, tokensDe, vencida } from '../core/src/nota.ts';
 import { ESTADOS, type Estado, type Nota } from '../core/src/tipos.ts';
+import { anotarError, atenderAgentes } from './agentes.ts';
 import type { CerebroApi, EventoApi, GrafoApi, NodoApi, NotaApi, ResultadoApi, RevisionApi, SaludApi, VecinoApi } from './api-tipos.ts';
 
 const PUERTO = Number(process.env.CEREBRO_PUERTO ?? 4810);
 const HOST = '127.0.0.1';
 const URL_APP = `http://${HOST}:${PUERTO}`;
-const ESTATICOS = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'dist', 'app');
+const AQUI = dirname(fileURLToPath(import.meta.url));
+// Instalado, la ventana va junto al motor (~/.claude/cerebro/app); en el repositorio, donde la deja `npm run build:app`
+const ESTATICOS = [join(AQUI, 'app'), resolve(AQUI, '..', 'dist', 'app')].find((d) => existsSync(join(d, 'index.html'))) ?? resolve(AQUI, '..', 'dist', 'app');
 const ARCHIVO_ACTIVIDAD = '.actividad.jsonl';
 const FIRMA = 'cerebro-app';
 // Con el lanzador sin ventana (scripts/abrir-oculto.js) nadie puede cerrar la consola: el servidor se apaga
 // solo tras este tiempo sin ninguna pestana conectada a /api/eventos. Sin la variable no se apaga nunca.
 const APAGAR_SIN_PESTANAS_MS = Number(process.env.CEREBRO_APAGAR_SIN_PESTANAS_MS) || 0;
-// Lo que se escribe desde la app lo escribe la persona: sin sesión de agente y con su propio proyecto, aunque el
-// servidor se haya lanzado desde una terminal de Claude Code
-delete process.env.CLAUDECODE;
-delete process.env.CLAUDE_CODE_SESSION_ID;
-process.env.CLAUDE_PROJECT_DIR = `/${PROYECTO_PERSONA}`;
+// Lo que se escribe desde la app lo escribe la persona, sin sesión de agente y con su propio proyecto. Lo de los agentes
+// trae los datos de su sesión en cada pedido.
+const PERSONA = { origen: 'persona', proyecto: PROYECTO_PERSONA } as const;
+encenderMemoriaViva();
 // Token de este proceso: va dentro del index.html que sirve el servidor y toda escritura lo exige. Otra página no
 // puede leerlo (otro origen) y una petición con cabeceras propias desde otro origen exige un permiso CORS que aquí
 // nunca se da.
@@ -72,7 +78,6 @@ function nodoDe(nota: Nota, lecturas = 0, ultimaLectura?: string): NodoApi {
     lecturas,
     ultimaLectura,
     tema: slug(nota.tags[0] ?? '') || undefined,
-    revisar: nota.revisar,
     vencida: vencida(nota) || undefined,
   };
 }
@@ -83,7 +88,7 @@ async function cerebros(): Promise<CerebroApi[]> {
     metas.map(async (m) => {
       const { grafo } = await abrir(m.nombre);
       const vivas = [...grafo.notas.values()].filter((n) => n.estado !== 'obsoleta');
-      return { ...m, notas: vivas.length, recientes: vivas.filter((n) => n.estado === 'reciente').length };
+      return { ...m, notas: vivas.length, porDecidir: pendientesDe(grafo).length };
     }),
   );
 }
@@ -129,27 +134,25 @@ async function notaDe(nombre: string, id: string): Promise<NotaApi> {
     origen: nota.origen,
     relaciones: nota.relaciones,
     proyecto: nota.proyecto,
+    version: nota.version,
+    dudas: await dudas(nombre, grafo, nota),
   };
 }
 
-// Lo que escribió un agente y nadie ha revisado, cada nota con las consolidadas que más se le parecen
+// Lo que pide una decisión: primero lo que se contradice. Si es entre dos notas, van juntas.
+const ORDEN_MOTIVOS = ['choque', 'repetida', 'reemplazada', 'vencida'];
 async function revisarDe(nombre: string): Promise<RevisionApi[]> {
   const { grafo } = await abrir(nombre);
-  return [...grafo.notas.values()]
-    .filter((n) => n.estado === 'reciente')
-    .sort((a, b) => b.actualizado.localeCompare(a.actualizado))
-    .map((n) => ({
-      id: n.id,
-      titulo: n.titulo,
-      tipo: n.tipo,
-      descripcion: n.descripcion,
-      origen: n.origen,
-      actualizado: n.actualizado,
-      parecidas: parecidasA(grafo, n).flatMap((p) => {
-        const otra = grafo.notas.get(p.id);
-        return otra ? [{ id: otra.id, titulo: otra.titulo, tipo: otra.tipo, cuanto: p.cuanto }] : [];
-      }),
-    }));
+  return pendientesDe(grafo)
+    .sort((a, b) => ORDEN_MOTIVOS.indexOf(a.motivo) - ORDEN_MOTIVOS.indexOf(b.motivo))
+    .slice(0, 100)
+    .flatMap((p) => {
+      const n = grafo.notas.get(p.id);
+      if (!n) return [];
+      const otra = p.otra ? grafo.notas.get(p.otra) : undefined;
+      const cuanto = otra ? (parecidasA(grafo, n).find((x) => x.id === otra.id)?.cuanto ?? 0.5) : 0;
+      return [{ id: n.id, titulo: n.titulo, tipo: n.tipo, motivo: p.motivo, descripcion: n.descripcion, origen: n.origen, actualizado: n.actualizado, parecidas: otra ? [{ id: otra.id, titulo: otra.titulo, tipo: otra.tipo, cuanto }] : [] }];
+    });
 }
 
 async function saludDe(nombre: string): Promise<SaludApi> {
@@ -167,9 +170,7 @@ async function saludDe(nombre: string): Promise<SaludApi> {
     mapaTokens: tokensDe(textoMapa(meta, grafo, errores, uso)),
     presupuesto: meta.presupuestoMapa ?? PRESUPUESTO_MAPA,
     vivas: vivas.length,
-    consolidadas: vivas.filter((n) => n.estado === 'consolidada').length,
-    recientes: vivas.filter((n) => n.estado === 'reciente').length,
-    porComprobar: vivas.filter((n) => n.revisar || vencida(n)).length,
+    porDecidir: pendientesDe(grafo).length,
     leidas: vivas.filter((n) => uso.get(n.id)?.lecturas).length,
     retiradas: todas.length - vivas.length,
     sinResultado: vacias.filter((v) => !vistas.has(v.consulta) && vistas.add(v.consulta)).slice(0, 6),
@@ -256,6 +257,7 @@ async function vigilarCerebros(): Promise<void> {
     const desde = existsSync(ruta) ? (await stat(ruta)).size : 0;
     const watcher = watch(dir, (_, archivo) => {
       if (archivo === ARCHIVO_ACTIVIDAD) void leerNuevo(nombre);
+      else if (archivo === 'MAPA.md') void mapaAjeno(nombre).then((ajeno) => (ajeno ? regenerarMapa(nombre) : undefined));
     });
     vigilados.set(nombre, { watcher, desde, leyendo: false, pendiente: false });
   }
@@ -393,14 +395,17 @@ const servidor = createServer(async (req, res) => {
   try {
     if (!hostPermitido(req)) return json(res, 403, { error: 'Host no permitido' });
     const url = new URL(req.url ?? '/', URL_APP);
-    if (req.method === 'POST' && url.pathname.startsWith('/api/')) return await escribirDesdeApp(req, res, url);
+    if (url.pathname.startsWith('/agentes/')) return await atenderAgentes(req, res, url);
+    if (req.method === 'POST' && url.pathname.startsWith('/api/')) return await enLlamada(PERSONA, () => escribirDesdeApp(req, res, url));
     if (req.method !== 'GET') return json(res, 405, { error: 'Método no permitido' });
     if (url.pathname.startsWith('/api/')) return await api(req, res, url);
     return await estatico(res, url.pathname);
   } catch (e) {
     // los errores de las reglas (secretos, duplicados, validación) vuelven tal cual para que la persona los corrija
     const codigo = e instanceof ErrorNota ? (req.method === 'POST' ? 422 : 404) : e instanceof SyntaxError ? 400 : 500;
-    json(res, codigo, { error: e instanceof Error ? e.message : String(e) });
+    if (codigo === 500) anotarError(`${req.method} ${req.url?.split('?')[0]}`, e);
+    if (!res.headersSent) json(res, codigo, { error: e instanceof Error ? e.message : String(e) });
+    else res.end();
   }
 });
 
@@ -436,16 +441,58 @@ function apagarSinPestanas(): void {
     if (clientes.size > 0) ultimaPestana = Date.now();
     else if (Date.now() - ultimaPestana >= APAGAR_SIN_PESTANAS_MS) {
       for (const v of vigilados.values()) v.watcher.close();
-      servidor.close(() => process.exit(0));
-      setTimeout(() => process.exit(0), 3000).unref();
+      void apagar();
     }
   }, Math.min(15000, APAGAR_SIN_PESTANAS_MS / 4)).unref();
 }
 
-servidor.listen(PUERTO, HOST, async () => {
+/** Deja todo guardado antes de salir: índices, mapas y lo que falte por entrar al historial */
+let saliendo = false;
+async function apagar(): Promise<void> {
+  if (saliendo) return;
+  saliendo = true;
+  servidor.close();
+  setTimeout(() => process.exit(0), 15000).unref();
+  await terminarPendientes().catch((e) => anotarError('al apagar', e));
+  process.exit(0);
+}
+process.on('SIGTERM', () => void apagar());
+process.on('SIGINT', () => void apagar());
+// un error suelto en una tarea aparte no puede tumbar la memoria de todas las sesiones
+process.on('unhandledRejection', (e) => anotarError('tarea aparte', e));
+process.on('uncaughtException', (e) => {
+  anotarError('motor', e);
+  if ((e as NodeJS.ErrnoException).code === 'EADDRINUSE') process.exit(1);
+});
+
+/** Lo primero que pida cualquier sesión ya encuentra las notas en memoria */
+async function calentar(): Promise<void> {
+  for (const c of await listarCerebros()) {
+    await abrir(c.nombre).then(({ grafo }) => puntuar(grafo, 'calentar'));
+    await leerUso(c.nombre);
+    // leer los índices deja mucha basura: con `--expose-gc` se recoge ya, y el proceso no se queda grande
+    (globalThis as { gc?: () => void }).gc?.();
+  }
+}
+
+async function cuidar(): Promise<void> {
+  limpiarEstados();
   await vigilarCerebros();
-  console.log(`Orbis abierto en ${URL_APP}  (cerebros en ${raiz()})`);
-  console.log('Cierra esta ventana para apagarlo.');
+  for (const c of await listarCerebros()) {
+    await guardarSueltos(c.nombre);
+    // lo que importa ahora cambia con los días y con lo que se lee, aunque nadie escriba
+    await regenerarMapa(c.nombre);
+  }
+}
+
+// una sesión deja varios avisos por segundo: mantener la conexión abierta ahorra abrir una por cada uno
+servidor.keepAliveTimeout = 60000;
+servidor.listen(PUERTO, HOST, async () => {
+  console.log(`Orbis encendido en ${URL_APP}  (cerebros en ${raiz()})`);
   abrirNavegador();
   apagarSinPestanas();
+  await calentar().catch((e) => anotarError('al encender', e));
+  await vigilarCerebros();
+  setTimeout(() => void cuidar().catch((e) => anotarError('cuidado', e)), 60000).unref();
+  setInterval(() => void cuidar().catch((e) => anotarError('cuidado', e)), 3600 * 1000).unref();
 });

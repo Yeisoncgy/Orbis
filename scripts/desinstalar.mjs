@@ -3,7 +3,7 @@
 // Borra lo que instalar.mjs copió y deshace sus ediciones; si instaló el MCP, lo quita con `claude mcp remove`.
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { homedir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { binarioClaude } from './claude-bin.mjs';
 
@@ -41,7 +41,8 @@ if (existsSync(SETTINGS)) {
   for (const evento of Object.keys(settings.hooks ?? {})) {
     settings.hooks[evento] = settings.hooks[evento]
       .map((g) => {
-        const hooks = (g.hooks ?? []).filter((h) => !h.command?.includes('cerebro-hooks.mjs'));
+        const propio = (h) => /cerebro-hooks\.mjs|cerebro\/gancho/.test(h.command ?? '') || /127\.0\.0\.1:\d+\/agentes\/gancho\//.test(h.url ?? '');
+        const hooks = (g.hooks ?? []).filter((h) => !propio(h));
         quitados += (g.hooks ?? []).length - hooks.length;
         return { ...g, hooks };
       })
@@ -53,6 +54,15 @@ if (existsSync(SETTINGS)) {
     writeFileSync(SETTINGS, `${JSON.stringify(settings, null, 2)}\n`, 'utf8');
     paso(`Quitados ${quitados} hooks de Cerebro de settings.json`);
   }
+}
+
+const agente = join(homedir(), 'Library', 'LaunchAgents', 'com.orbis.motor.plist');
+if (existsSync(agente)) {
+  if (homedir() === userInfo().homedir) spawnSync('launchctl', ['bootout', `gui/${process.getuid()}/com.orbis.motor`]);
+  rmSync(agente, { force: true });
+  const enlace = join(homedir(), '.local', 'bin', 'cerebro');
+  if (existsSync(enlace) && readFileSync(enlace, 'utf8').includes('.claude/cerebro/cerebro')) rmSync(enlace, { force: true });
+  paso('Motor apagado y quitado del arranque');
 }
 
 if (config.mcp) {

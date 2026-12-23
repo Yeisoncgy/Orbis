@@ -67,5 +67,6 @@ test('las decisiones toman la fecha escrita en su id y muestran quién las reemp
   assert.deepEqual(corte?.reemplazadaPor, ['precios-descongelados']);
   const resumen = await resumenSemanal('mio');
   assert.ok(resumen.tuyas.length >= 2);
-  assert.ok(resumen.sinRevisar.some((n) => n.id === 'precios-descongelados'));
+  // lo que ya tiene reemplazo sale para retirarlo; lo que nadie confirmó no es un pendiente
+  assert.deepEqual(resumen.porDecidir, [], 'la reemplazada la había confirmado la persona ese mismo día');
 });
