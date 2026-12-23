@@ -2,6 +2,7 @@
   "name": "cerebro",
   "version": "0.2.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "description": "Cerebros de conocimiento en Markdown para agentes de Claude Code",
   "scripts": {

@@ -13,6 +13,7 @@
   <img alt="Escrituras solo desde este equipo" src="https://img.shields.io/badge/escrituras-solo%20desde%20este%20equipo-19C3FF?style=flat-square&labelColor=020C1B">
   <img alt="Siempre encendido en el Mac" src="https://img.shields.io/badge/Mac-siempre%20encendido-7CFFE1?style=flat-square&labelColor=020C1B">
   <img alt="103 pruebas" src="https://img.shields.io/badge/pruebas-103-7CFFE1?style=flat-square&labelColor=020C1B">
+  <a href="LICENSE"><img alt="Licencia MIT" src="https://img.shields.io/badge/licencia-MIT-19C3FF?style=flat-square&labelColor=020C1B"></a>
 </p>
 
 <p align="center">
@@ -477,3 +478,8 @@ cuadros distintos se piden por segundo. Por eso:
 
 Una animación nueva que no pare debe seguir esa regla: una sola a 60 cuadros por segundo gasta tanto como medio
 tejido.
+
+## Licencia
+
+[MIT](LICENSE). Úsalo, cámbialo y compártelo, también en tu negocio; solo conserva el aviso con el nombre del autor. Se entrega
+como está, sin garantía.
